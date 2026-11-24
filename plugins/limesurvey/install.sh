@@ -21,10 +21,11 @@
 #
 # tar, gzip, base64 and sha256sum are part of the agent's base system.
 #
-# These stay out of the upstream Magneto Agent image on purpose. Tenants who
-# don't run a skill that needs them shouldn't get sshpass by default, because
-# it widens the platform's attack surface. They live here so the dependencies
-# travel with the skill whose scripts use them.
+# Since release 5.0.0 the Magneto Agent image carries these packages already
+# (it bakes in what the skills' hooks ask for, so an agent's first start never
+# waits on Ubuntu's mirror). The hook stays as this skill's own list of what its
+# scripts need: on an image without a package it installs it, and on an image
+# from release 5.0.0 on, each dpkg-query check finds the package and skips it.
 #
 # Idempotency: dpkg-query gates each package, so re-runs on later container
 # starts do nothing beyond the dpkg lookup.

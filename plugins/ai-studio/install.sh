@@ -10,9 +10,11 @@
 #     workspace. Same pattern moodle and gibbon use (their hooks add
 #     mysql-client too; ai-studio doesn't need that).
 #
-# Lives here, not in the upstream Magneto Agent image, so the deps travel
-# with the skill that needs them — tenants without ai-studio don't
-# pay for sshpass-shaped attack surface.
+# Since release 5.0.0 the Magneto Agent image carries these packages already
+# (it bakes in what the skills' hooks ask for, so an agent's first start never
+# waits on Ubuntu's mirror). The hook stays as this skill's own list of what its
+# scripts need: on an image without a package it installs it, and on an image
+# from release 5.0.0 on, each dpkg-query check finds the package and skips it.
 #
 # Idempotency: dpkg-query gates each package; re-runs on subsequent
 # container starts are a no-op aside from the dpkg lookup. Required
