@@ -2,7 +2,7 @@
 name: gibbon
 description: Safely operate a Gibbon (gibbonedu) school-management install shipped by the Clouve Gibbon app — upgrades, module installs, backups, restores, academic-year rollover, adding people (staff, students, parents), hardening, and diagnosing 500s. Use when the user is running this app, mentions "Gibbon", wants to add a student, teacher or parent to the school, or asks about `config.php`, `gibbonSetting`, `gibbonSchoolYear`, or any `gibbon*` table. Do not use for generic PHP/MySQL/Apache questions that are not tied to a Gibbon instance.
 type: devops
-version: 0.1.6
+version: 0.1.8
 authoredAgainst: gibbon v30.0.01
 ---
 
