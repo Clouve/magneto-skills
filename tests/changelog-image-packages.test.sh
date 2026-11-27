@@ -9,19 +9,42 @@
 # the hooks.
 #
 # Fails when the newest entry that makes that claim leaves out a package some hook asks for, or names one no hook asks
-# for, or when no entry makes the claim; and when CLAUDE.md's section on the hook leaves one out.
+# for, or when no entry makes the claim; and when CLAUDE.md's section on the hook leaves one out. Each hook's
+# REQUIRED_PACKAGES is read by bash itself (the assignment alone, never the hook), so an array written over several
+# lines or quoted reads the same; a hook whose array can't be read, or reads empty, fails the test rather than going
+# unchecked (R-FINAL-3b).
 #
-# Run: bash tests/changelog-image-packages.test.sh
+# Run: bash tests/changelog-image-packages.test.sh   (SKILLS_ROOT=<a copy of the repo> checks that copy instead)
 
 set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
+ROOT="${SKILLS_ROOT:-$(cd "$(dirname "$0")/.." && pwd -P)}"
 
 FAILED=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAILED=1; }
 
 CLAIM='the image carries every package the hooks ask for ('
-hooks="$(sed -n 's/^REQUIRED_PACKAGES=(\(.*\))$/\1/p' "$ROOT"/plugins/*/install.sh | tr ' ' '\n' | grep -v '^$' | sort -u)"
+
+# required_packages <hook>: the packages the hook's REQUIRED_PACKAGES=( ... ) names, one a line. bash evaluates the
+# assignment alone, from its first line to the line that closes it, with nothing on its PATH.
+required_packages() {
+  awk '/^REQUIRED_PACKAGES=\(/ { on = 1 } on { print; if (/\)/) exit }' "$1" |
+    PATH=/nonexistent "$BASH" -c 'eval "$(</dev/stdin)" 2>/dev/null; printf "%s\n" "${REQUIRED_PACKAGES[@]}"' 2>/dev/null
+}
+
+echo "every hook's REQUIRED_PACKAGES is read"
+hooks=""
+unread=""
+hook_count=0
+for hook in "$ROOT"/plugins/*/install.sh; do
+  hook_count=$((hook_count + 1))
+  packages="$(required_packages "$hook" | grep -v '^$')"
+  if [[ -z "$packages" ]]; then unread="$unread $(basename "$(dirname "$hook")")"; fi
+  hooks="$hooks"$'\n'"$packages"
+done
+hooks="$(grep -v '^$' <<<"$hooks" | sort -u)"
+if [[ $hook_count -gt 0 && -z "$unread" ]]; then pass "each of the $hook_count hooks names its packages"; else
+  fail "no REQUIRED_PACKAGES read from:${unread:- (no hook found)}"; fi
 line="$(grep -F -m 1 -- "$CLAIM" "$ROOT/CHANGELOG.md")"
 rest="${line#*"$CLAIM"}"
 listed="$(tr ',' '\n' <<<"${rest%%)*}" | tr -d ' ' | grep -v '^$' | sort -u)"
