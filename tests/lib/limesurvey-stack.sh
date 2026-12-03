@@ -14,7 +14,8 @@
 # Settings, all optional:
 #   LS_TEST_PREFIX      the prefix of every container, network, volume and image this makes (default lss-test-)
 #   LS_TEST_ZIP         the path of limesurvey7.10.0+261109.zip. Without it the zip is downloaded once to
-#                       ${XDG_CACHE_HOME:-~/.cache}/clouve-skill-tests/ and checked against its SHA-256.
+#                       skill-tests/ under devenv/.local/cache (CLOUVE_LOCAL/cache when that is set; else the usual
+#                       per-user cache folder, in clouve-skill-tests/) and checked against its SHA-256.
 #   LS_TEST_APP_IMAGE   run this app image instead of the stand-in (the real Clouve image, built from magneto)
 #   LS_TEST_DB_IMAGE    run this database image instead of the stand-in
 #   LS_TEST_AGENT_IMAGE run this agent stand-in image (built from limesurvey-standin/agent.Dockerfile when it is
@@ -72,10 +73,25 @@ ls_db() { printf '%sdb-%s' "${LS_TEST_PREFIX}" "$1"; }
 ls_agent() { printf '%sagent-%s' "${LS_TEST_PREFIX}" "$1"; }
 ls_smtp="${LS_TEST_PREFIX}smtp"
 
+# ls_cache_dir: where the downloaded zip is kept. $CLOUVE_LOCAL/cache/skill-tests when CLOUVE_LOCAL is set; else
+# devenv/.local/cache/skill-tests when a devenv checkout sits beside this clone; else, for developers who have only
+# this repository, clouve-skill-tests in the usual per-user cache folder.
+ls_cache_dir() {
+    local clone
+    clone="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    if [ -n "${CLOUVE_LOCAL:-}" ]; then
+        printf '%s\n' "${CLOUVE_LOCAL}/cache/skill-tests"
+    elif [ -d "${clone}/../devenv/.local" ]; then
+        printf '%s\n' "$(cd "${clone}/../devenv/.local" && pwd)/cache/skill-tests"
+    else
+        printf '%s\n' "${XDG_CACHE_HOME:-${HOME}/.cache}/clouve-skill-tests"
+    fi
+}
+
 ls_stack_zip() {
     local zip="${LS_TEST_ZIP:-}" cache
     if [ -z "${zip}" ]; then
-        cache="${XDG_CACHE_HOME:-${HOME}/.cache}/clouve-skill-tests"
+        cache="$(ls_cache_dir)"
         zip="${cache}/limesurvey${LS_TEST_VERSION}+${LS_TEST_BUILD}.zip"
         if [ ! -f "${zip}" ]; then
             mkdir -p "${cache}"
