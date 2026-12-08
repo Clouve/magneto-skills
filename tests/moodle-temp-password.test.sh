@@ -46,6 +46,11 @@ if [ ! -f "$SCRIPT" ] || [ ! -f "$PROGRAM" ]; then
   exit 1
 fi
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "$ROOT/tests/lib/early-grep.sh"
+early_grep_check pass fail "$ROOT/tests/moodle-temp-password.test.sh" "$SCRIPT" || fail "tests/lib/early-grep.sh is there and runs"
+
 # --- Stand-ins ---------------------------------------------------------------------------
 
 bin="$work/bin"
@@ -66,7 +71,8 @@ EOF
 
 # ssh runs the remote command with a local bash in a clean environment, as sshd gives a session, and keeps a copy of
 # what came back in $FAKE_STATE/ssh-stdout. At each call it records how many password files exist
-# ($FAKE_STATE/files-at-ssh) and whether it was given -n ($FAKE_STATE/ssh-n). FAKE_SSH=refused: every call fails.
+# ($FAKE_STATE/files-at-ssh) and whether it was given -n ($FAKE_STATE/ssh-n). FAKE_SSH=refused: every call fails;
+# FAKE_SSH=refused-second: the second call (the change) fails, as when the container goes away between the two.
 cat > "$bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 all="$*"
@@ -86,7 +92,9 @@ echo "$n" >> "$FAKE_STATE/ssh-n"
 target="${1:-}"
 shift
 printf '%s\n' "$target" >> "$FAKE_STATE/ssh-targets"
-if [ "${FAKE_SSH:-ok}" = refused ]; then
+ssh_calls=$(( $(cat "$FAKE_STATE/ssh-count" 2> /dev/null || echo 0) + 1 ))
+echo "$ssh_calls" > "$FAKE_STATE/ssh-count"
+if [ "${FAKE_SSH:-ok}" = refused ] || { [ "${FAKE_SSH:-ok}" = refused-second ] && [ "$ssh_calls" -ge 2 ]; }; then
   echo "ssh: connect to host ${target#*@} port 22: Connection refused" >&2
   exit 255
 fi
@@ -130,6 +138,9 @@ EOF
 # "<id>\t<auth>".
 #   FAKE_SET   changed (default) | policy | crash-before | crash-after | failed | not-verified | notes | echo-fail
 #              | echo-after (prints what it read after the change started, then dies)
+#              | crash-after-long (starts the change, then prints about 300 KiB before it dies)
+#              | crash-before-step-text (dies before the change with "STEP change" in the middle of its error line)
+#   FAKE_LOOKUP crash: the lookup dies with PHP's fatal error (exit 255, as ssh passes it on)
 cat > "$bin/php" <<'EOF'
 #!/usr/bin/env bash
 all="$*"
@@ -148,6 +159,7 @@ printf '%s' "$input" > "$FAKE_STATE/php-stdin-$calls"
 lower="$(printf '%s' "$arg" | tr '[:upper:]' '[:lower:]')"
 case "$mode" in
   lookup)
+    if [ "${FAKE_LOOKUP:-}" = crash ]; then echo "PHP Fatal error: Uncaught dml_connection_exception" >&2; exit 255; fi
     line="$(awk -F'\t' -v u="$lower" '$1 == u { print $2 "\t" $3; exit }' "$FAKE_STATE/accounts")"
     if [ -z "$line" ]; then echo "RESULT unchanged no-account"; exit 0; fi
     id="${line%%$'\t'*}" auth="${line#*$'\t'}"
@@ -159,7 +171,10 @@ case "$mode" in
       changed) echo "STEP change id=$arg"; echo "RESULT changed id=$arg auth=manual verified" ;;
       policy) echo "RESULT unchanged policy Passwords must have at least 3 digit(s)." ;;
       crash-before) echo "PHP Fatal error: Uncaught dml_connection_exception" >&2; exit 255 ;;
+      crash-before-step-text) echo "PHP Fatal error: Uncaught Error: no session for STEP change id=$arg" >&2; exit 255 ;;
       crash-after) echo "STEP change id=$arg"; echo "PHP Fatal error: Uncaught Error in session manager" >&2; exit 255 ;;
+      crash-after-long) echo "STEP change id=$arg"; printf '#%s session_manager->write_close() at line 4242\n' $(seq 6000)
+        exit 255 ;;
       failed) echo "STEP change id=$arg"; echo "RESULT failed id=$arg"; exit 3 ;;
       not-verified) echo "STEP change id=$arg"; echo "RESULT changed id=$arg auth=manual not-verified" ;;
       notes) echo "STEP change id=$arg"; echo "RESULT changed id=$arg auth=db verified suspended locked auth-disabled" ;;
@@ -248,7 +263,7 @@ check "the file was there when the set call started, and not before the lookup" 
   '[ "$(sed -n 1p "$state/files-at-ssh")" = 0 ] && [ "$(sed -n 2p "$state/files-at-ssh")" = 1 ]'
 check "php ran as www-data both times, with the program on its command line" \
   '[ "$(sort -u "$state/sudo-users")" = www-data ] && grep -qF "user_update_password" "$state/php-code"'
-check "the program arrives without its <?php line" '! head -n 1 "$state/php-code" | grep -qF "<?php"'
+check "the program arrives without its <?php line" '! grep -qF "<?php" < <(head -n 1 "$state/php-code")'
 check "ssh goes to clouve-ops on the moodle host with both host-key options, each time" \
   '[ "$(sort -u "$state/ssh-targets")" = clouve-ops@moodle-host ] && [ "$(grep -cE "^ssh .*-o StrictHostKeyChecking=accept-new .*-o UserKnownHostsFile=/dev/null" "$state/argv")" = 2 ]'
 check "the set call keeps ssh's stdin open (no -n), so php can read the password" '[ "$(sed -n 2p "$state/ssh-n")" = no ]'
@@ -262,7 +277,7 @@ printf "o'hara x\$y;z\t7\tdb\n" > "$work/quote/state/accounts"
 run quote -- "O'Hara x\$y;z"
 check "exits 0, and the username reaches php as one argument, unexpanded" \
   '[ "$rc" -eq 0 ] && [ "$(call 1 2)" = "O'"'"'Hara x\$y;z" ] && [ "$(call 2 2)" = 7 ]' || show "$err"
-check "  and the file is 7-<time>.txt" 'password_files | grep -qE "/7-[0-9]{8}-[0-9]{6}\.txt$"'
+check "  and the file is 7-<time>.txt" 'grep -qE "/7-[0-9]{8}-[0-9]{6}\.txt$" < <(password_files)'
 
 echo
 echo "Refusals that change nothing"
@@ -277,6 +292,16 @@ check "the site's password policy refuses it: exit 2, the file is deleted, and s
   '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ] && grep -qF "at least 3 digit(s)" "$err"' || show "$err"
 run crashbefore FAKE_SET=crash-before -- maya.patel
 check "php dies before the change: exit 2 and the file is deleted" '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ]' || show "$err"
+# PHP's fatal error exits 255, as ssh does when it fails: the script tells them apart and says Moodle stopped, not
+# that SSH failed (D501-439).
+check "  and stderr says Moodle stopped before the change, not that SSH failed (php exited 255)" \
+  'grep -qF "Moodle stopped before the change (exit 255)" "$err" && ! grep -qi "could not reach" "$err" \
+   && ! grep -q CLOUVE-REMOTE-RAN "$err" "$out"' || show "$err"
+# The change has started only when a line of the output starts with "STEP change " (D501-432): the same words in the
+# middle of an error line don't count, so the file is deleted as above.
+run crashbeforesteptext FAKE_SET=crash-before-step-text -- maya.patel
+check "the same when php's error line holds the words STEP change: exit 2 and the file is deleted" \
+  '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ]' || show "$err"
 run echofail FAKE_SET=echo-fail -- maya.patel
 pw="$(cat "$state/php-stdin-2" 2> /dev/null || true)"
 check "what the remote side printed is shown with the password blanked out" \
@@ -287,7 +312,16 @@ check "the same after the change started: the file is kept and the password is b
   '[ "$rc" -eq 2 ] && [ -n "$(password_files)" ] && [ -n "$pw" ] && ! grep -qF -- "$pw" "$err" "$out" && grep -qF "[password hidden]" "$err"' || show "$err"
 run sshdown FAKE_SSH=refused -- maya.patel
 check "ssh can't connect: exit 1, no file, and stderr says it couldn't reach clouve-ops@moodle-host" \
-  '[ "$rc" -eq 1 ] && [ -z "$(password_files)" ] && grep -qF "clouve-ops@moodle-host" "$err"' || show "$err"
+  '[ "$rc" -eq 1 ] && [ -z "$(password_files)" ] && grep -qF "could not reach clouve-ops@moodle-host over SSH (exit 255" "$err"' \
+  || show "$err"
+run lookupcrash FAKE_LOOKUP=crash -- maya.patel
+check "php dies in the lookup (exit 255): exit 1, no file, and stderr says the lookup gave no answer, not that SSH failed" \
+  '[ "$rc" -eq 1 ] && [ -z "$(password_files)" ] && grep -qF "the account lookup didn'"'"'t give an answer (exit 255)" "$err" \
+   && ! grep -qi "could not reach" "$err"' || show "$err"
+run sshdownchange FAKE_SSH=refused-second -- maya.patel
+check "ssh fails at the change: exit 2, the file is deleted, and stderr says it couldn't reach clouve-ops@moodle-host" \
+  '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ] && grep -qF "could not reach clouve-ops@moodle-host over SSH (exit 255)" "$err"' \
+  || show "$err"
 run nohost MOODLE_HOST= -- maya.patel
 check "no MOODLE_HOST: exit 1, nothing run" '[ "$rc" -eq 1 ] && ! grep -qE "^(ssh|sshpass) " "$state/argv"'
 run noarg --
@@ -299,6 +333,12 @@ echo
 echo "A change that may have happened"
 run crashafter FAKE_SET=crash-after -- maya.patel
 check "php dies after it started the change: exit 2, the file is kept, and stderr says the password may be set" \
+  '[ "$rc" -eq 2 ] && [ -n "$(password_files)" ] && grep -qi "may be set" "$err" && grep -qi kept "$err"' || show "$err"
+# The change starts, then php prints far more than a pipe holds (64 KiB) before it dies: the STEP check once read
+# that through a pipe into grep -q, which stopped at the STEP line, and printf's next line died of SIGPIPE. Under
+# pipefail the change then read as never started, and the file was deleted (D501-415).
+run crashafterlong FAKE_SET=crash-after-long -- maya.patel
+check "the same when php prints 300 KiB after it started the change: exit 2, the file is kept" \
   '[ "$rc" -eq 2 ] && [ -n "$(password_files)" ] && grep -qi "may be set" "$err" && grep -qi kept "$err"' || show "$err"
 run failed FAKE_SET=failed -- maya.patel
 check "Moodle reports the change failed: exit 2 and the file is kept" '[ "$rc" -eq 2 ] && [ -n "$(password_files)" ]' || show "$err"
@@ -339,7 +379,7 @@ for call in "stream_get_contents(STDIN)" "->user_update_password(" "unset_user_p
   check "it calls $call" 'grep -qF -- "$call" <<< "$prog"'
 done
 check "no echo, print or var_dump line names \$password" \
-  '! grep -E "^[^/]*\b(echo|print|printf|var_dump|var_export|print_r)\b" <<< "$prog" | grep -qF "\$password"'
+  '! grep -qF "\$password" < <(grep -E "^[^/]*\b(echo|print|printf|var_dump|var_export|print_r)\b" <<< "$prog")'
 
 echo
 if [ "$FAILED" -eq 0 ]; then echo "All moodle temp-password checks passed."; else exit 1; fi

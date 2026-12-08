@@ -66,7 +66,11 @@ ok() { pass=$((pass + 1)); printf '  ok   %s\n' "$1"; }
 bad() {
     fail=$((fail + 1))
     printf '  FAIL %s\n' "$1"
-    if [ -n "${2:-}" ]; then printf '%s\n' "$2" | head -n 12 | cut -c1-240 | sed 's/^/       | /'; fi
+    if [ -n "${2:-}" ]; then
+        printf '%s\n' "$2" | head -n 12 | cut -c1-240 | sed 's/^/       | /'
+        # and a health report's [FAIL] and [WARN] lines past the first 12, which would hide them (D501-563)
+        awk 'NR > 12 && /^\[(FAIL|WARN)\]/' <<< "$2" | cut -c1-240 | sed 's/^/       | /'
+    fi
 }
 section() { printf '\n%s\n' "$1"; }
 
@@ -82,7 +86,7 @@ got:    $3"; fi; }
 code() { if [ "${rc}" -eq "$2" ]; then ok "$1 (exit $2)"; else bad "$1 (exit ${rc}, wanted $2)" "${out}"; fi; }
 has() { if [[ "${out}" == *"$2"* ]]; then ok "$1"; else bad "$1" "wanted: $2
 in:     ${out}"; fi; }
-hasnt() { if [[ "${out}" != *"$2"* ]]; then ok "$1"; else bad "$1" "did not want: $2"; fi; }
+hasnt() { if [[ "${out}" != *"$2"* ]]; then ok "$1"; else bad "$1" "did not want: $2"$'\n'"$(grep -F -- "$2" <<< "${out}")"; fi; }
 maintenance() { db_sql 1 "select coalesce((select stg_value from lime_settings_global where stg_name = 'maintenancemode'), 'off')"; }
 backups_dir=/var/www/html/clouve/backups
 # left: the half-made folders and the note a dead backup leaves, as a count

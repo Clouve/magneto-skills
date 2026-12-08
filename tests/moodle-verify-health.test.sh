@@ -55,6 +55,11 @@ fail=0
 ok()  { pass=$((pass + 1)); printf '  ok   %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/       | /'; }
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "${here}/lib/early-grep.sh"
+early_grep_check ok bad "${here}/moodle-verify-health.test.sh" || bad "tests/lib/early-grep.sh is there and runs"
+
 bin="${work}/bin"
 mkdir -p "${bin}"
 
@@ -177,7 +182,7 @@ run_case healthy
 l="$(line http_login_page)"
 if [[ "${l}" =~ http_login_page\ +OK\ +200 ]]; then ok "login page probe sends the site's host and gets 200"
 else bad "login page probe: wanted OK 200, got: ${l:-<no line>}" "${calls}"; fi
-if printf '%s\n' "${calls}" | grep -q -- "-H Host: site.example.com"; then ok "the probe sends Host: site.example.com"
+if grep -q -- "-H Host: site.example.com" <<< "${calls}"; then ok "the probe sends Host: site.example.com"
 else bad "the probe never sent Host: site.example.com" "${calls}"; fi
 l="$(line code_version)"
 if [[ "${l}" =~ code_version\ +OK\ +version=2026100500$ ]]; then ok "code version read from public/version.php (2026100500)"
@@ -188,21 +193,21 @@ else bad "version_invariant: wanted OK, got: ${l:-<no line>}" "${out}"; fi
 l="$(line cron_freshness)"
 if [[ "${l}" =~ cron_freshness\ +OK\ +(29|30|31|32)s\ ago ]]; then ok "cron age from a decimal MAX(timestart): ${l##* OK }"
 else bad "cron_freshness: wanted OK ~30s ago, got: ${l:-<no line>}" "${out}"; fi
-if printf '%s\n' "${out}" | grep -q 'syntax error'; then bad "the output holds a shell syntax error" "${out}"; else ok "no shell arithmetic error"; fi
-if [ "${rc}" -eq 0 ] && printf '%s\n' "${out}" | grep -q '^Overall: GREEN'; then ok "Overall: GREEN, exit 0"
+if grep -q 'syntax error' <<< "${out}"; then bad "the output holds a shell syntax error" "${out}"; else ok "no shell arithmetic error"; fi
+if [ "${rc}" -eq 0 ] && grep -q '^Overall: GREEN' <<< "${out}"; then ok "Overall: GREEN, exit 0"
 else bad "wanted Overall: GREEN and exit 0, got exit ${rc}" "${out}"; fi
 ssh_calls="$(printf '%s\n' "${calls}" | grep '^sshpass ' || true)"
 if [ -z "${ssh_calls}" ]; then bad "the script never called sshpass" "${calls}"
-elif printf '%s\n' "${ssh_calls}" | grep -v -e '-o StrictHostKeyChecking=accept-new' | grep -q .; then
+elif grep -q . < <(grep -v -e '-o StrictHostKeyChecking=accept-new' <<< "${ssh_calls}"); then
   bad "an ssh call lacks -o StrictHostKeyChecking=accept-new" "${ssh_calls}"
-elif printf '%s\n' "${ssh_calls}" | grep -v -e '-o UserKnownHostsFile=/dev/null' | grep -q .; then
+elif grep -q . < <(grep -v -e '-o UserKnownHostsFile=/dev/null' <<< "${ssh_calls}"); then
   bad "an ssh call lacks -o UserKnownHostsFile=/dev/null (the sibling's host key changes at every start)" "${ssh_calls}"
 else ok "every ssh call passes StrictHostKeyChecking=accept-new and UserKnownHostsFile=/dev/null"; fi
 
 echo "verify-health.sh: a local docker-compose stack (http MOODLE_URL with a port)"
 run_case local MOODLE_URL=http://localhost:8080 FAKE_SITE_HOST=localhost:8080 MOODLE_HOST=moodle
 l="$(line http_login_page)"
-if [[ "${l}" =~ http_login_page\ +OK\ +200 ]] && printf '%s\n' "${calls}" | grep -q -- "-H Host: localhost:8080"; then ok "Host: localhost:8080 gets 200"
+if [[ "${l}" =~ http_login_page\ +OK\ +200 ]] && grep -q -- "-H Host: localhost:8080" <<< "${calls}"; then ok "Host: localhost:8080 gets 200"
 else bad "local probe: wanted OK 200 with Host: localhost:8080, got: ${l:-<no line>}" "${calls}"; fi
 
 echo "verify-health.sh: version.php at the code root (no public/)"
@@ -226,7 +231,7 @@ else bad "decimal version: got: ${l:-<no line>} / ${l2:-<no line>}" "${out}"; fi
 echo "verify-health.sh: no MOODLE_URL"
 run_case nourl MOODLE_URL=
 l="$(line http_login_page)"
-if [[ "${l}" =~ http_login_page\ +FAIL\ +303 ]] && ! printf '%s\n' "${calls}" | grep -q -- "-H Host:"; then ok "probes as before, with no Host header"
+if [[ "${l}" =~ http_login_page\ +FAIL\ +303 ]] && ! grep -q -- "-H Host:" <<< "${calls}"; then ok "probes as before, with no Host header"
 else bad "no MOODLE_URL: wanted the old probe (FAIL 303, no Host header), got: ${l:-<no line>}" "${calls}"; fi
 
 echo "verify-health.sh: no cron run yet"

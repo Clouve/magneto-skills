@@ -375,7 +375,8 @@ if ! zcat "${dir}/database.sql.gz" | tail -n 5 | grep -q -- '-- Dump completed';
     err "the database dump has no end line, so it is not whole, and the backup was removed"
     exit 4
 fi
-if ! tar -tzf "${dir}/config.tar.gz" 2> /dev/null | grep -qx 'application/config/security.php'; then
+if ! config_list="$(tar -tzf "${dir}/config.tar.gz" 2> /dev/null)" \
+    || ! grep -qx 'application/config/security.php' <<< "${config_list}"; then
     err "the new backup has no security.php, so it was removed"
     exit 4
 fi

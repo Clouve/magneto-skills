@@ -34,6 +34,11 @@ pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAILED=1; }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; return 1; fi; }
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "$ROOT/tests/lib/early-grep.sh"
+early_grep_check pass fail "$ROOT/tests/wordpress-wp-runner.test.sh" || fail "tests/lib/early-grep.sh is there and runs"
+
 if [ ! -f "$SCRIPT" ]; then
   fail "plugins/wordpress/skills/wordpress/scripts/wp.sh exists"
   echo
@@ -129,7 +134,7 @@ printf 'wp %s\n' "$*" >> "$FAKE_STATE/argv"
 printf '%s\0' "$@" > "$FAKE_STATE/wp-args"
 env -0 > "$FAKE_STATE/wp-env"
 for name in WORDPRESS_DB_HOST WORDPRESS_DB_USER WORDPRESS_DB_PASSWORD WORDPRESS_DB_NAME; do
-  expected="$(tr '\0' '\n' < "$FAKE_STATE/pid1-environ" | grep -m1 "^$name=" | cut -d= -f2-)"
+  expected="$(grep -m1 "^$name=" < <(tr '\0' '\n' < "$FAKE_STATE/pid1-environ") | cut -d= -f2-)"
   if [ -z "$expected" ] || [ "${!name:-}" != "$expected" ]; then
     echo "Error: Error establishing a database connection." >&2
     exit 1
@@ -225,7 +230,7 @@ check "the container's database password is on no command line and in no output"
   '! grep -qF container-db-secret "$state/argv" "$out" "$err"'
 check "a setting with a name bash can't export is skipped without an error" '! grep -qi "not a valid identifier" "$err"'
 check "ssh goes to clouve-ops on the WordPress host, with stdin closed and no saved host key" \
-  'grep -qx "clouve-ops@wp-host" "$state/ssh-targets" && grep -E "^ssh " "$state/argv" | grep -F -- " -n " | grep -F -- "-o StrictHostKeyChecking=accept-new" | grep -qF -- "-o UserKnownHostsFile=/dev/null"'
+  'grep -qx "clouve-ops@wp-host" "$state/ssh-targets" && grep -qF -- "-o UserKnownHostsFile=/dev/null" < <(grep -E "^ssh " "$state/argv" | grep -F -- " -n " | grep -F -- "-o StrictHostKeyChecking=accept-new")'
 check "the clouve-ops password reaches sshpass in its environment only" \
   '[ "$(cat "$state/sshpass-env" 2> /dev/null)" = ops-secret ] && ! grep -qF ops-secret "$state/argv"'
 
@@ -332,7 +337,7 @@ check "ssh can't connect: exit 255, and stderr says it couldn't reach clouve-ops
   '[ "$rc" -eq 255 ] && grep -qF "could not reach clouve-ops@wp-host" "$err"' || show "$err"
 ENVIRON_KIND=none run nowpenv -- option get siteurl
 check "no WordPress setting in the container's environment: wp runs without --preserve-env, and its error passes through" \
-  '[ "$rc" -eq 1 ] && grep -qF "Error establishing a database connection" "$err" && ! grep -E "^sudo " "$state/argv" | grep -qF -- "--preserve-env"' \
+  '[ "$rc" -eq 1 ] && grep -qF "Error establishing a database connection" "$err" && ! grep -qF -- "--preserve-env" < <(grep -E "^sudo " "$state/argv")' \
   || show "$err"
 run nohost WORDPRESS_HOST= -- plugin list
 check "no WORDPRESS_HOST: exit 1, nothing run" '[ "$rc" -eq 1 ] && ! grep -qE "^(ssh|sshpass) " "$state/argv"'
