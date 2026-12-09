@@ -337,7 +337,7 @@ write_password_file() {
 signed_in() {
     local location
     [ -f "$1" ] || return 1
-    tr -d '\r' < "$1" | grep -qiE '^set-cookie:[[:space:]]*wordpress_logged_in_[^=;[:space:]]*=[^;[:space:]]' \
+    grep -qiE '^set-cookie:[[:space:]]*wordpress_logged_in_[^=;[:space:]]*=[^;[:space:]]' < <(tr -d '\r' < "$1") \
         || return 1
     location="$(tr -d '\r' < "$1" | grep -iE '^location:' | tail -n 1 | sed -E 's/^[^:]*:[[:space:]]*//')"
     case "${location%%[?#]*}" in

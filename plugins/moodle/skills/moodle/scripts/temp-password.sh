@@ -211,13 +211,46 @@ program="${script_dir}/lib/set-temp-password.php"
 code="$(sed '1{/^<?php[[:space:]]*$/d;}' "${program}")" || die 1 "could not read lib/set-temp-password.php. Nothing was changed."
 
 # remote_php MODE ARG: the command the moodle container's bash runs, each part quoted with printf %q,
-# which that bash decodes, so a username with spaces, quotes, $ or ; reaches php as one argument.
+# which that bash decodes, so a username with spaces, quotes, $ or ; reaches php as one argument. After php it prints
+# a last line "CLOUVE-REMOTE-RAN <php's exit status>" and exits with that status. ssh's own failures exit 255, and so
+# does PHP after a fatal error: the line tells them apart (D501-439).
 remote_php() {
-    printf 'sudo -n -u www-data php -r %q -- %q %q' "${code}" "$1" "$2"
+    # shellcheck disable=SC2016  # $? and $s are for the container's shell
+    printf 'sudo -n -u www-data php -r %q -- %q %q; s=$?; printf "\\nCLOUVE-REMOTE-RAN %%s\\n" "$s"; exit "$s"' \
+        "${code}" "$1" "$2"
 }
 
-# result_line OUTPUT: the RESULT line the program printed, without "RESULT ", or nothing
-result_line() { printf '%s\n' "$1" | grep -m 1 '^RESULT ' | sed 's/^RESULT //'; }
+# take_remote_ran: sets remote_ran to 1 when OUTPUT holds the line remote_php adds (the command ran in the
+# container), else 0, and takes that line off OUTPUT. ssh brings the remote stdout and stderr back on two channels, so
+# PHP's error can come after the line as well as before it.
+take_remote_ran() {
+    local before after re=$'^(.*)\nCLOUVE-REMOTE-RAN [0-9]+(\n.*)?$'
+    remote_ran=0
+    if [[ "${output}" =~ $re ]]; then
+        remote_ran=1
+        before="${BASH_REMATCH[1]}" after="${BASH_REMATCH[2]}"
+        if [[ "${before}" == *$'\n' && "${after}" == $'\n'* ]]; then before="${before%$'\n'}"; fi
+        output="${before}${after}"
+        while [[ "${output}" == *$'\n' ]]; do output="${output%$'\n'}"; done
+    fi
+}
+
+# ssh_failed: 0 when the exit status came from sshpass or ssh, not from php: sshpass's own 5, 6 and 7, or 255 with
+# no line from remote_php.
+ssh_failed() {
+    case "${rc}" in
+        5 | 6 | 7) return 0 ;;
+        255) [ "${remote_ran}" -eq 0 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# result_line OUTPUT: the RESULT line the program printed, without "RESULT ", or nothing.
+# grep reads OUTPUT from a process substitution, never a pipe (this one and the STEP check below): under pipefail a
+# pipe into grep -m or -q fails at random once grep has its match and stops, because printf's next line then dies of
+# SIGPIPE. Not a here-string either, which bash writes to a temporary file when it is long, and OUTPUT can hold the
+# password.
+result_line() { grep -m 1 '^RESULT ' < <(printf '%s\n' "$1") | sed 's/^RESULT //'; }
 
 # --- The account ---------------------------------------------------------------------------------
 
@@ -225,6 +258,7 @@ result_line() { printf '%s\n' "$1" | grep -m 1 '^RESULT ' | sed 's/^RESULT //'; 
 output="$(SSHPASS="${CLOUVE_OPS_PASSWORD}" sshpass -e ssh -n -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "clouve-ops@${MOODLE_HOST}" "$(remote_php lookup "${username}")" 2>&1)"
 rc=$?
+take_remote_ran
 result="$(result_line "${output}")"
 case "${result}" in
     "found id="*)
@@ -244,7 +278,7 @@ case "${result}" in
         die 2 "that account signs in through ${auth}, so its password is set at that identity provider, not in Moodle. Nothing was changed."
         ;;
     *)
-        if [ "${rc}" -eq 255 ] || [ "${rc}" -eq 5 ] || [ "${rc}" -eq 6 ] || [ "${rc}" -eq 7 ]; then
+        if ssh_failed; then
             msg "could not reach clouve-ops@${MOODLE_HOST} over SSH (exit ${rc}; reference/shell-access.md has the probe and the failure modes):"
         else
             msg "the account lookup didn't give an answer (exit ${rc}):"
@@ -342,9 +376,10 @@ output="$(printf '%s\n' "${pw}" | SSHPASS="${CLOUVE_OPS_PASSWORD}" sshpass -e ss
     -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
     "clouve-ops@${MOODLE_HOST}" "$(remote_php set "${id}")" 2>&1)"
 rc=$?
+take_remote_ran
 result="$(result_line "${output}")"
 started=0
-if printf '%s\n' "${output}" | grep -q '^STEP change '; then started=1; fi
+if grep -q '^STEP change ' < <(printf '%s\n' "${output}"); then started=1; fi
 
 case "${result}" in
     "changed id=${id} "*)
@@ -378,7 +413,7 @@ if [ "${started}" -eq 1 ]; then
     hide_password "${output}" | grep -v '^STEP ' | tail -n 20 >&2
     keep_file "The new password may be set."
 fi
-if [ "${rc}" -eq 255 ] || [ "${rc}" -eq 5 ] || [ "${rc}" -eq 6 ] || [ "${rc}" -eq 7 ]; then
+if ssh_failed; then
     msg "could not reach clouve-ops@${MOODLE_HOST} over SSH (exit ${rc}):"
 else
     msg "Moodle stopped before the change (exit ${rc}):"

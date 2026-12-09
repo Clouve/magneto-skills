@@ -14,7 +14,8 @@
 # Settings, all optional:
 #   LS_TEST_PREFIX      the prefix of every container, network, volume and image this makes (default lss-test-)
 #   LS_TEST_ZIP         the path of limesurvey7.10.0+261109.zip. Without it the zip is downloaded once to
-#                       ${XDG_CACHE_HOME:-~/.cache}/clouve-skill-tests/ and checked against its SHA-256.
+#                       skill-tests/ under devenv/.local/cache (CLOUVE_LOCAL/cache when that is set; else the usual
+#                       per-user cache folder, in clouve-skill-tests/) and checked against its SHA-256.
 #   LS_TEST_APP_IMAGE   run this app image instead of the stand-in (the real Clouve image, built from magneto)
 #   LS_TEST_DB_IMAGE    run this database image instead of the stand-in
 #   LS_TEST_AGENT_IMAGE run this agent stand-in image (built from limesurvey-standin/agent.Dockerfile when it is
@@ -72,10 +73,25 @@ ls_db() { printf '%sdb-%s' "${LS_TEST_PREFIX}" "$1"; }
 ls_agent() { printf '%sagent-%s' "${LS_TEST_PREFIX}" "$1"; }
 ls_smtp="${LS_TEST_PREFIX}smtp"
 
+# ls_cache_dir: where the downloaded zip is kept. $CLOUVE_LOCAL/cache/skill-tests when CLOUVE_LOCAL is set; else
+# devenv/.local/cache/skill-tests when a devenv checkout sits beside this clone; else, for developers who have only
+# this repository, clouve-skill-tests in the usual per-user cache folder.
+ls_cache_dir() {
+    local clone
+    clone="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    if [ -n "${CLOUVE_LOCAL:-}" ]; then
+        printf '%s\n' "${CLOUVE_LOCAL}/cache/skill-tests"
+    elif [ -d "${clone}/../devenv/.local" ]; then
+        printf '%s\n' "$(cd "${clone}/../devenv/.local" && pwd)/cache/skill-tests"
+    else
+        printf '%s\n' "${XDG_CACHE_HOME:-${HOME}/.cache}/clouve-skill-tests"
+    fi
+}
+
 ls_stack_zip() {
     local zip="${LS_TEST_ZIP:-}" cache
     if [ -z "${zip}" ]; then
-        cache="${XDG_CACHE_HOME:-${HOME}/.cache}/clouve-skill-tests"
+        cache="$(ls_cache_dir)"
         zip="${cache}/limesurvey${LS_TEST_VERSION}+${LS_TEST_BUILD}.zip"
         if [ ! -f "${zip}" ]; then
             mkdir -p "${cache}"
@@ -190,14 +206,18 @@ ls_stack_up() {
 }
 
 # ls_helper_install N: puts the tests' back door (limesurvey-standin/test-helper.php) and the skill's remote/lib,
-# which it starts LimeSurvey with, into app N, outside the volumes
+# which it starts LimeSurvey with, into app N, outside the volumes, and the tests' df (tests/lib/df-volume)
 ls_helper_install() {
     local app
     app="$(ls_app "$1")"
     docker exec -u root "${app}" sh -c 'rm -rf /opt/lss-test && mkdir -p /opt/lss-test/remote' || return 1
     docker cp -q "${ls_repo_root}/plugins/limesurvey/skills/limesurvey/scripts/remote/lib" "${app}:/opt/lss-test/remote/lib" || return 1
     docker cp -q "${ls_standin}/test-helper.php" "${app}:/opt/lss-test/helper.php" || return 1
-    docker exec -u root "${app}" chmod -R a+rX /opt/lss-test
+    docker exec -u root "${app}" chmod -R a+rX /opt/lss-test || return 1
+    # The volumes are on this machine's disk, so the real df would give verify-health.sh how full the machine is
+    # (tests/lib/df-volume says why it reports each volume as a disk of its own).
+    docker cp -q "${ls_lib_dir}/df-volume" "${app}:/usr/local/bin/df" || return 1
+    docker exec -u root "${app}" sh -c 'chown root:root /usr/local/bin/df && chmod 755 /usr/local/bin/df'
 }
 
 # helper N: sends the JSON request on stdin to the tests' back door in app N, and prints its one-line reply

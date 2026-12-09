@@ -35,6 +35,11 @@ FAILED=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAILED=1; }
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "$ROOT/tests/lib/early-grep.sh"
+early_grep_check pass fail "$ROOT/tests/wordpress-channel-text.test.sh" || fail "tests/lib/early-grep.sh is there and runs"
+
 mapfile -t files < <(find "$PLUGIN" -type f \( -name '*.md' -o -name '*.sh' \) | sort)
 if [ "${#files[@]}" -lt 20 ]; then
   fail "found the wordpress plugin's files (only ${#files[@]}: the scan is broken)"
@@ -189,8 +194,8 @@ stale 'that a wp-config.php change is shown as a diff' 'show (a |the )?diff'
 # N1: the WordPress image from 4.5.5 on takes WORDPRESS_DEBUG out when it is false, off or no, so WP_DEBUG is off;
 # the "unverified" caveat about the manifest's 'false' turning it on is replaced by what was checked.
 stale 'the unverified WP_DEBUG caveat' 'truthiness caveat \(unverified|No one has read a generated file'
-if grep -F 'WORDPRESS_DEBUG' "$SKILL_DIR/reference/configuration.md" | grep -qiE 'release 4\.5\.5 on takes (the variable|it) out' \
-  && grep -F 'WORDPRESS_DEBUG' "$SKILL_DIR/reference/stack-and-runtime.md" | grep -qiE 'release 4\.5\.5 on takes it out'; then
+if grep -qiE 'release 4\.5\.5 on takes (the variable|it) out' < <(grep -F 'WORDPRESS_DEBUG' "$SKILL_DIR/reference/configuration.md") \
+  && grep -qiE 'release 4\.5\.5 on takes it out' < <(grep -F 'WORDPRESS_DEBUG' "$SKILL_DIR/reference/stack-and-runtime.md"); then
   pass "configuration.md and stack-and-runtime.md say the 4.5.5 image takes WORDPRESS_DEBUG=false out"
 else
   fail "configuration.md and stack-and-runtime.md say the 4.5.5 image takes WORDPRESS_DEBUG=false out"

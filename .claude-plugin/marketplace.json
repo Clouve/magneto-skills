@@ -35,7 +35,7 @@
       "name": "limesurvey",
       "source": "./plugins/limesurvey",
       "description": "Safely run a LimeSurvey 7 survey site on Clouve over the clouve-ops SSH channel. It drafts surveys from a plain description and leaves them inactive for review, manages admin accounts, permissions and participant lists, sends invitations and reminders only after a yes, exports and summarizes responses, checks email settings, registers themes and plugins, backs up, restores and diagnoses. Use when the user runs the Clouve LimeSurvey app or the survey side of the Customer Kit, or mentions \"LimeSurvey\", surveys, questionnaires, participants, access codes, invitations, responses, `.lss` or `.lsa` files, RemoteControl, `console.php` or `lime_*` tables. Do not use for SuiteCRM itself, for other survey tools, or for generic PHP, Apache or MySQL questions that aren't tied to a LimeSurvey instance.",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "category": "DevOps",
       "tags": ["devops", "surveys", "limesurvey", "php", "mysql"],
       "author": {
@@ -59,7 +59,7 @@
       "name": "moodle",
       "source": "./plugins/moodle",
       "description": "Safely operate a Moodle 5.3.x (or 5.2.x) LMS install — upgrades, plugin installs, cron, MUC purge, backups and restores, maintenance mode, hardening, and diagnosing 500s / slow pages / broken file uploads. Use when the user is running a Moodle instance, mentions \"Moodle\", `.mbz`, `moodledata`, MUC, `mdl_*` tables, `admin/cli/`, or asks about `config.php`, `wwwroot`, `dataroot`, scheduled tasks, or LMS deployment patterns. Do not use for generic PHP/Apache/MySQL questions that are not tied to a Moodle instance.",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "category": "DevOps",
       "tags": ["devops", "lms", "moodle", "php", "mysql"],
       "author": {
@@ -107,7 +107,7 @@
       "name": "wordpress",
       "source": "./plugins/wordpress",
       "description": "Safely operate a WordPress site deployed on Clouve — backups and restores, plugin and theme management, core updates, site URL changes, wp-cron, hardening, and diagnosing WSODs / 500s / lost admin access, over the channels the pod actually provides. Use when the user is running a WordPress instance, mentions \"WordPress\", `wp-config.php`, `wp_*` tables, `wp-content/`, `wp-admin`, permalinks / `.htaccess`, the white screen of death, or `wp` CLI commands. Do not use for generic PHP/Apache/MySQL questions that are not tied to a WordPress instance.",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "category": "DevOps",
       "tags": ["devops", "cms", "wordpress", "php", "mysql"],
       "author": {

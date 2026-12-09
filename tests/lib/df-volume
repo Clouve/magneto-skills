@@ -1,0 +1,53 @@
+#!/bin/sh
+# tests only: tests/lib/limesurvey-stack.sh, tests/lib/suitecrm-stack/stack.sh and tests/customer-kit-skills.test.sh put
+# it at /usr/local/bin/df in each app container. tests/df-volume.test.sh tests it.
+#
+# In a deployment the app's folders (/var/www/html, LimeSurvey's upload/) are volumes of their own. In the test stacks
+# they are Docker volumes on the test machine's disk, so the real df reports how full that machine is, and the skills'
+# verify-health.sh reports that as the site's disk: a test machine 95% full made every report RED (D501-563). For
+# `df -PB1 PATH...`, the one form the skills' scripts use, this keeps the real free space and counts as used only
+# what is under the volume's mount point, as if the volume were a disk of its own. Every other call is the real df's.
+# A case that wants a full volume puts its own df in /usr/local/sbin, which comes first on the PATH.
+#
+# A volume mounted inside another (LimeSurvey's upload/ inside html) is on the same disk here, so du -x walks into it
+# and would count it in the parent too. Given several folders, du counts each file once, under the first of them that
+# holds it, so this passes du the mount points below the volume ahead of the volume itself, and the volume's own line
+# then holds only its own files.
+real_path=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$#" -ge 2 ] && [ "$1" = -PB1 ] || PATH="${real_path}" exec df "$@"
+report="$(PATH="${real_path}" df "$@")"
+status=$?
+[ -n "${report}" ] || exit "${status}"
+# mounts_under DIR: the mount points below DIR, one per line, with the \ooo escapes of /proc/self/mounts read back.
+mounts_under() {
+    DIR="$1" PATH="${real_path}" awk '
+        function unescape(s, out, code) {
+            out = ""
+            while (match(s, /\\[0-7][0-7][0-7]/)) {
+                code = substr(s, RSTART + 1, 1) * 64 + substr(s, RSTART + 2, 1) * 8 + substr(s, RSTART + 3, 1)
+                out = out substr(s, 1, RSTART - 1) sprintf("%c", code)
+                s = substr(s, RSTART + 4)
+            }
+            return out s
+        }
+        BEGIN { under = ENVIRON["DIR"]; sub(/\/$/, "", under); under = under "/" }
+        { m = unescape($2); if (index(m, under) == 1 && m != under) print m }' /proc/self/mounts
+}
+printf '%s\n' "${report}" | while read -r fs size used free pct mount; do
+    case "${size}" in
+        *[!0-9]* | '') printf '%s %s %s %s %s %s\n' "${fs}" "${size}" "${used}" "${free}" "${pct}" "${mount}"; continue ;;
+    esac
+    set -- "${mount}"
+    while IFS= read -r nested; do
+        [ -n "${nested}" ] && set -- "${nested}" "$@"
+    done << MOUNTS
+$(mounts_under "${mount}")
+MOUNTS
+    own="$(PATH="${real_path}" du -sxB1 -- "$@" 2> /dev/null |
+        MOUNT="${mount}" PATH="${real_path}" awk -F '\t' '$2 == ENVIRON["MOUNT"] { own = $1 } END { print own }')"
+    case "${own}" in *[!0-9]* | '') own="${used}" ;; esac
+    size=$((own + free))
+    if [ "${size}" -gt 0 ]; then pct=$(((own * 100 + size - 1) / size)); else pct=0; fi
+    printf '%s %s %s %s %s%% %s\n' "${fs}" "${size}" "${own}" "${free}" "${pct}" "${mount}"
+done
+exit "${status}"

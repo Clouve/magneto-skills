@@ -78,6 +78,11 @@ bad() {
     if [ -n "${2:-}" ]; then printf '%s\n' "$2" | head -n 25 | sed 's/^/       | /'; fi
 }
 section() { printf '\n%s\n' "$1"; }
+
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "${here}/lib/early-grep.sh"
+early_grep_check ok bad "${here}/suitecrm-scripts.test.sh" "${here}/lib/suitecrm-stack/stack.sh" || bad "tests/lib/early-grep.sh is there and runs"
 wants() {
     [ -z "${SC_TEST_ONLY:-}" ] && return 0
     case " ${SC_TEST_ONLY} " in *" $1 "*) return 0 ;; esac
@@ -1991,7 +1996,7 @@ if wants scheduler; then
         run "$S/upgrade-state.sh"
         has out "Scheduler: held (the image's scheduler setting is off" "upgrade-state.sh says that the setting holds the scheduler"
         run "$S/verify-health.sh"
-        if printf '%s\n' "${out}" | grep -Eq '^  WARN +scheduler +held \(the image.s scheduler setting is off'; then ok "and so does verify-health.sh"; else bad "and so does verify-health.sh" "${out}"; fi
+        if grep -Eq '^  WARN +scheduler +held \(the image.s scheduler setting is off' <<< "${out}"; then ok "and so does verify-health.sh"; else bad "and so does verify-health.sh" "${out}"; fi
         run "$S/scheduler.sh release"
         is_rc 64 "release still needs --yes-release"
         if [ "$(setting_now)" = off ]; then ok "and the setting is still off"; else bad "and the setting is still off"; fi
@@ -2127,7 +2132,7 @@ if wants backup; then
     # wait_up: SuiteCRM answers as an installed app again (after a start that waited)
     wait_up() {
         for _ in $(seq 1 120); do
-            if docker exec "${SC_APP}" sh -c 'curl -fsS -m 5 http://localhost/session-status 2>/dev/null' 2> /dev/null | grep -q '"installed":true'; then return 0; fi
+            if grep -q '"installed":true' < <(docker exec "${SC_APP}" sh -c 'curl -fsS -m 5 http://localhost/session-status 2>/dev/null' 2> /dev/null); then return 0; fi
             sleep 1
         done
         return 1
@@ -2164,7 +2169,7 @@ if wants backup; then
     modes="$(sc_app_root "stat -c '%a %U' ${bdir} ${bdir}/${b1} ${bdir}/${b1}/db.sql.gz ${bdir}/${b1}/state.tar.gz ${bdir}/${b1}/manifest.txt ${bdir}/${b1}/COMPLETE | tr '\n' ' '")"
     if [ "${modes}" = "700 root 700 root 600 root 600 root 600 root 600 root " ]; then ok "the folders are 700 and the files 600, all root's"; else bad "the folders are 700 and the files 600, all root's" "${modes}"; fi
     if ! docker exec -u www-data "${SC_APP}" ls "${bdir}" > /dev/null 2>&1; then ok "the web user can't read the backups"; else bad "the web user can't read the backups"; fi
-    if sc_app_root "gzip -t ${bdir}/${b1}/db.sql.gz && zcat ${bdir}/${b1}/db.sql.gz | grep -q 'CREATE TABLE \`accounts\`' && zcat ${bdir}/${b1}/db.sql.gz | tail -n 3 | grep -q 'Dump completed'"; then ok "the dump is whole and holds the tables"; else bad "the dump is whole and holds the tables"; fi
+    if sc_app_root "gzip -t ${bdir}/${b1}/db.sql.gz && grep -q 'CREATE TABLE \`accounts\`' <(zcat ${bdir}/${b1}/db.sql.gz) && grep -q 'Dump completed' <(zcat ${bdir}/${b1}/db.sql.gz | tail -n 3)"; then ok "the dump is whole and holds the tables"; else bad "the dump is whole and holds the tables"; fi
     listing="$(sc_app_root "tar -tzf ${bdir}/${b1}/state.tar.gz")"
     for want in .env.local public/legacy/config.php public/legacy/custom/test/marker.txt public/legacy/upload/test-upload-one public/legacy/Api/V8/OAuth2/private.key \
         public/legacy/cache/images/bak-test-picture.png; do
@@ -2172,7 +2177,7 @@ if wants backup; then
     done
     if ! grep -q 'config_si.php' <<< "${listing}"; then ok "and not config_si.php, the installer's file of clear-text passwords"; else bad "and not config_si.php"; fi
     if ! grep -qE '^(vendor|core|cache|public/dist)/' <<< "${listing}"; then ok "and none of SuiteCRM's own code"; else bad "and none of SuiteCRM's own code"; fi
-    if ! grep -E '^public/legacy/cache/' <<< "${listing}" | grep -qvE '^public/legacy/cache/images(/|$)'; then ok "of public/legacy/cache it holds the pictures of email templates and nothing else"; else bad "of public/legacy/cache it holds the pictures of email templates and nothing else" "$(grep -E '^public/legacy/cache/' <<< "${listing}" | head -n 10)"; fi
+    if ! grep -qvE '^public/legacy/cache/images(/|$)' < <(grep -E '^public/legacy/cache/' <<< "${listing}"); then ok "of public/legacy/cache it holds the pictures of email templates and nothing else"; else bad "of public/legacy/cache it holds the pictures of email templates and nothing else" "$(grep -E '^public/legacy/cache/' <<< "${listing}" | head -n 10)"; fi
     if sc_app_root "grep -q '^suitecrm_version: 8.10.2$' ${bdir}/${b1}/manifest.txt && cd ${bdir}/${b1} && sha256sum -c --quiet SHA256SUMS"; then ok "the manifest names the version and the checksums hold"; else bad "the manifest names the version and the checksums hold" "$(sc_app_root "cat ${bdir}/${b1}/manifest.txt")"; fi
     hasnt out "${SC_PW_DB}" "the database password is in nothing it printed"
     stray="$(sc_app_root "find /tmp /run/clouve /var/www/html/tmp -name '*.cnf' 2>/dev/null | wc -l")"
@@ -2411,7 +2416,7 @@ if wants backup; then
     # A backup made before the pictures of email templates were part of one: its restore leaves the pictures alone
     sc_app_www 'echo later-picture > public/legacy/cache/images/bak-test-later.png'
     craft 20200505-050505 "rm -rf tree/public/legacy/cache"
-    if ! sc_app_root "tar -tzf ${bdir}/20200505-050505/state.tar.gz | grep -q '^public/legacy/cache/'"; then ok "(a backup without cache/images in its archive)"; else bad "(a backup without cache/images in its archive)"; fi
+    if ! sc_app_root "grep -q '^public/legacy/cache/' <(tar -tzf ${bdir}/20200505-050505/state.tar.gz)"; then ok "(a backup without cache/images in its archive)"; else bad "(a backup without cache/images in its archive)"; fi
     run "$S/run-in-suitecrm.sh restore.sh --backup 20200505-050505 --yes-replace-current-data"
     is_rc 0 "a backup that holds no pictures restores"
     pictures="$(sc_app_root 'cat /var/www/html/public/legacy/cache/images/bak-test-later.png /var/www/html/public/legacy/cache/images/bak-test-picture.png' 2>&1)"
@@ -2519,7 +2524,7 @@ if wants backup; then
     sc_db_sql "DROP TABLE bak_test_trig"
     delimiters="$(sc_app_root "zcat ${bdir}/${b6}/db.sql.gz | grep -c '^DELIMITER' || true")"
     if [ "${delimiters:-0}" -ge 2 ]; then ok "(a backup whose dump holds a trigger, between DELIMITER lines)"; else bad "(a backup whose dump holds a trigger, between DELIMITER lines)" "${delimiters}"; fi
-    if sc_app_root "zcat ${bdir}/${b6}/db.sql.gz | head -n 1 | grep -q 'enable the sandbox mode'"; then echo "  ...its dump begins with mariadb-dump's line that turns the sandbox on"; fi
+    if sc_app_root "grep -q 'enable the sandbox mode' <(zcat ${bdir}/${b6}/db.sql.gz | head -n 1)"; then echo "  ...its dump begins with mariadb-dump's line that turns the sandbox on"; fi
     # bad_dump NAME WHERE LINE: a copy of that backup named NAME whose dump has LINE in it: at the top, or (WHERE
     # mid) after the first table's rows, in a dump without mariadb-dump's sandbox line. Checksums made again.
     bad_dump() {
@@ -2620,7 +2625,7 @@ CLIENT
         if sc_agent 'SSHPASS="$(clv-secret CLOUVE_OPS_PASSWORD)" sshpass -e ssh -n -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 clouve-ops@${SUITECRM_HOST} true' > /dev/null 2>&1; then
             pid1="$(docker exec "${SC_APP}" cat /proc/1/comm 2> /dev/null)"
             if [ "${pid1}" = apache2 ]; then waits=no; break; fi
-            if docker logs --since "${restarted}" "${SC_APP}" 2>&1 | grep -q 'restore-in-progress'; then waits=yes; break; fi
+            if grep -q 'restore-in-progress' < <(docker logs --since "${restarted}" "${SC_APP}" 2>&1); then waits=yes; break; fi
         fi
         sleep 1
     done
@@ -2722,6 +2727,8 @@ if wants health; then
     # and a scheduler pass that has just run
     sc_app_root "rm -f ${state_dir}/scheduler-held ${state_dir}/restore-in-progress /var/www/html/tmp/clouve-skill-backups/RESTORE-IN-PROGRESS"
     run "$S/scheduler.sh run-once"
+    # The app's df is the stack's (tests/lib/df-volume), so the disk line reads the volume and not the test machine
+    if [ "$(sc_app_root 'sha256sum < /usr/local/bin/df')" = "$(sha256sum < "${here}/lib/df-volume")" ]; then ok "the app's df is the stack's, which reads the volume as a disk of its own"; else bad "the app's df is the stack's, which reads the volume as a disk of its own"; fi
     run "$S/verify-health.sh"
     is_rc 0 "verify-health.sh is green on a healthy stack"
     has out "Overall: GREEN" "and says so"
@@ -2734,7 +2741,7 @@ if wants health; then
     is_rc 0 "upgrade-state.sh runs on a new install"
     has out "Manual Migration Tasks: none." "which has no Manual Migration Tasks"
     hasnt out "An admin starts them" "so it gives no hint to start them"
-    if ! printf '%s\n%s\n' "${out}" "${err}" | grep -q '^jq:'; then ok "and no line of jq's on stdout or stderr"; else bad "and no line of jq's on stdout or stderr" "${out}"$'\n'"${err}"; fi
+    if ! grep -q '^jq:' < <(printf '%s\n%s\n' "${out}" "${err}"); then ok "and no line of jq's on stdout or stderr"; else bad "and no line of jq's on stdout or stderr" "${out}"$'\n'"${err}"; fi
     if [ -z "${err}" ]; then ok "and nothing at all on stderr"; else bad "and nothing at all on stderr" "${err}"; fi
     # An upgraded install: the upgrade leaves seven Manual Migration Tasks that wait for an admin. Two more here
     # are done already.
@@ -2746,7 +2753,7 @@ if wants health; then
     is_rc 0 "upgrade-state.sh runs on an upgraded install"
     if [[ "${out}" == *"Manual Migration Tasks:"*"7 initial"* && "${out}" == *"Manual Migration Tasks:"*"2 completed"* ]]; then ok "and counts the Manual Migration Tasks by status"; else bad "and counts the Manual Migration Tasks by status" "${out}"; fi
     has out "An admin starts them in SuiteCRM under Admin > Migrations" "with the hint that an admin starts them"
-    if ! printf '%s\n%s\n' "${out}" "${err}" | grep -q '^jq:'; then ok "and again no line of jq's"; else bad "and again no line of jq's" "${out}"$'\n'"${err}"; fi
+    if ! grep -q '^jq:' < <(printf '%s\n%s\n' "${out}" "${err}"); then ok "and again no line of jq's"; else bad "and again no line of jq's" "${out}"$'\n'"${err}"; fi
     run "$S/verify-health.sh"
     is_rc 2 "the waiting tasks make verify-health.sh amber"
     line_is WARN migrations "7 Manual Migration Task(s) wait" "and it warns about the seven that wait"

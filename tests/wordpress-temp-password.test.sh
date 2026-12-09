@@ -79,6 +79,11 @@ pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAILED=1; }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; return 1; fi; }
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "$ROOT/tests/lib/early-grep.sh"
+early_grep_check pass fail "$ROOT/tests/wordpress-temp-password.test.sh" || fail "tests/lib/early-grep.sh is there and runs"
+
 if [ ! -f "$SCRIPT" ]; then
   fail "plugins/wordpress/skills/wordpress/scripts/temp-password.sh exists"
   echo
@@ -197,7 +202,7 @@ printf 'wp %s\n' "$*" >> "$FAKE_STATE/argv"
 env >> "$FAKE_STATE/env"
 env -0 > "$FAKE_STATE/wp-env"
 for name in WORDPRESS_DB_HOST WORDPRESS_DB_USER WORDPRESS_DB_PASSWORD WORDPRESS_DB_NAME; do
-  expected="$(tr '\0' '\n' < "$FAKE_STATE/pid1-environ" | grep -m1 "^$name=" | cut -d= -f2-)"
+  expected="$(grep -m1 "^$name=" < <(tr '\0' '\n' < "$FAKE_STATE/pid1-environ") | cut -d= -f2-)"
   if [ -z "$expected" ] || [ "${!name:-}" != "$expected" ]; then
     echo "Error: Error establishing a database connection." >&2
     exit 1
@@ -492,17 +497,17 @@ check "a setting with a name bash can't export is skipped without an error, on e
 check "the container's database password is on no command line and in no output, nor in what came back on stderr" \
   '! grep -qF container-db-secret "$state/argv" "$out" "$err" "$state/ssh-stdout" "$state/ssh-stderr" 2> /dev/null'
 check "ssh keeps and checks no saved host key" \
-  'grep -E "^ssh " "$state/argv" | grep -F -- "-o StrictHostKeyChecking=accept-new" | grep -qF -- "-o UserKnownHostsFile=/dev/null"'
+  'grep -qF -- "-o UserKnownHostsFile=/dev/null" < <(grep -E "^ssh " "$state/argv" | grep -F -- "-o StrictHostKeyChecking=accept-new")'
 check "ssh went to clouve-ops on the WordPress host" 'grep -qx "clouve-ops@wp-host" "$state/ssh-targets"'
 check "the sign-in check got the password on curl's stdin" \
   '[ -n "$pw" ] && [ "$(cat "$state/curl-stdin" 2> /dev/null)" = "$pw" ]'
 check "the sign-in check posts to the WordPress container with X-Forwarded-Proto: https, never to the site's public address" \
-  'grep -E "^curl " "$state/argv" | grep -qF "http://wp-host/wp-login.php" && grep -qx "X-Forwarded-Proto: https" "$state/curl-headers" 2> /dev/null && ! grep -E "^curl " "$state/argv" | grep -qvE " http://wp-host/wp-login\.php$"'
+  'grep -qF "http://wp-host/wp-login.php" < <(grep -E "^curl " "$state/argv") && grep -qx "X-Forwarded-Proto: https" "$state/curl-headers" 2> /dev/null && ! grep -qvE " http://wp-host/wp-login\.php$" < <(grep -E "^curl " "$state/argv")'
 check "  with exactly one URL per curl call (curl posts to each), the container's, and no redirect followed" \
   'posts_only_to_container' || show "$state/curl-urls" "$state/curl-url-counts"
 check "  and Host: blog.example.test, the site's own host, as the ingress sends it" \
   '[ "$(grep -ci "^host:" "$state/curl-headers" 2> /dev/null)" = 1 ] && grep -qx "Host: blog.example.test" "$state/curl-headers"'
-check "  through no proxy" 'grep -E "^curl " "$state/argv" | grep -qF -- "--noproxy *"'
+check "  through no proxy" 'grep -qF -- "--noproxy *" < <(grep -E "^curl " "$state/argv")'
 check "stdout says WordPress took the password at sign-in" 'grep -qi "accepted" "$out"'
 check "curl ignores ~/.curlrc (-q comes first)" 'grep -qE "^curl -q " "$state/argv"'
 check "the deployment's own passwords stay off every command line" \
@@ -528,7 +533,7 @@ check "no ssh was run" '! grep -qE "^(ssh|sshpass) " "$state/argv"'
 check "the sign-in check got the password on curl's stdin" \
   '[ -n "$pw" ] && [ "$(cat "$state/curl-stdin" 2> /dev/null)" = "$pw" ]'
 check "the sign-in check posts to the container with X-Forwarded-Proto: https, and stdout says WordPress took the password" \
-  'grep -E "^curl " "$state/argv" | grep -qF "http://wp-host/wp-login.php" && grep -qx "X-Forwarded-Proto: https" "$state/curl-headers" 2> /dev/null && ! grep -E "^curl " "$state/argv" | grep -qvE " http://wp-host/wp-login\.php$" && grep -qi "accepted" "$out"' \
+  'grep -qF "http://wp-host/wp-login.php" < <(grep -E "^curl " "$state/argv") && grep -qx "X-Forwarded-Proto: https" "$state/curl-headers" 2> /dev/null && ! grep -qvE " http://wp-host/wp-login\.php$" < <(grep -E "^curl " "$state/argv") && grep -qi "accepted" "$out"' \
   || show "$out"
 check "  with exactly one URL per curl call, the container's, and no redirect followed" 'posts_only_to_container'
 
@@ -536,7 +541,7 @@ echo
 echo "Where the sign-in check posts"
 run subdir WORDPRESS_SITE_URL=https://blog.example.test/news/ FAKE_SITE=https://blog.example.test/news -- admin
 check "a site in a folder: the check still posts to the container's wp-login.php with the header, and WordPress accepts it" \
-  '[ "$rc" -eq 0 ] && grep -E "^curl " "$state/argv" | grep -qF "http://wp-host/wp-login.php" && grep -qx "X-Forwarded-Proto: https" "$state/curl-headers" 2> /dev/null && ! grep -E "^curl " "$state/argv" | grep -qvE " http://wp-host/wp-login\.php$" && grep -qi "accepted" "$out"' \
+  '[ "$rc" -eq 0 ] && grep -qF "http://wp-host/wp-login.php" < <(grep -E "^curl " "$state/argv") && grep -qx "X-Forwarded-Proto: https" "$state/curl-headers" 2> /dev/null && ! grep -qvE " http://wp-host/wp-login\.php$" < <(grep -E "^curl " "$state/argv") && grep -qi "accepted" "$out"' \
   || show "$out" "$err"
 check "  with exactly one URL per curl call, the container's, and Host: blog.example.test (the folder isn't part of it)" \
   'posts_only_to_container && grep -qx "Host: blog.example.test" "$state/curl-headers"'
@@ -556,7 +561,7 @@ run hostspace "WORDPRESS_SITE_URL=https://blog example.test/" -- admin
 check "a site address with a space in its host: no Host header" '! grep -qi "^host:" "$state/curl-headers" 2> /dev/null'
 run httpsite WORDPRESS_SITE_URL=http://blog.example.test FAKE_SITE=http://blog.example.test -- admin
 check "an http site: the check posts to the container without the header, and WordPress accepts it" \
-  '[ "$rc" -eq 0 ] && grep -E "^curl " "$state/argv" | grep -qF "http://wp-host/wp-login.php" && ! grep -qF "X-Forwarded-Proto" "$state/curl-headers" 2> /dev/null && ! grep -E "^curl " "$state/argv" | grep -qF "http://blog.example.test" && grep -qi "accepted" "$out"' \
+  '[ "$rc" -eq 0 ] && grep -qF "http://wp-host/wp-login.php" < <(grep -E "^curl " "$state/argv") && ! grep -qF "X-Forwarded-Proto" "$state/curl-headers" 2> /dev/null && ! grep -qF "http://blog.example.test" < <(grep -E "^curl " "$state/argv") && grep -qi "accepted" "$out"' \
   || show "$out" "$err"
 check "  with no Host header (only an https site gets one) and exactly one URL per curl call" \
   '! grep -qi "^host:" "$state/curl-headers" 2> /dev/null && posts_only_to_container'
@@ -566,7 +571,7 @@ check "the WordPress host doesn't resolve from here: exit 0, and the line says s
 run nosite WORDPRESS_SITE_URL= -- admin
 pw="$(password_in "$(password_files | head -n 1)" 2> /dev/null || true)"
 check "no site address: the check posts to the container's own address, and with an https site it can't confirm (exit 0)" \
-  '[ "$rc" -eq 0 ] && grep -E "^curl " "$state/argv" | grep -qF "http://wp-host/wp-login.php" && grep -qi "couldn.t confirm the sign-in" "$out"' \
+  '[ "$rc" -eq 0 ] && grep -qF "http://wp-host/wp-login.php" < <(grep -E "^curl " "$state/argv") && grep -qi "couldn.t confirm the sign-in" "$out"' \
   || show "$out" "$err"
 check "  and the line says why the check didn't say it came over HTTPS, without blaming X-Forwarded-Proto" \
   'grep -qi "WORDPRESS_SITE_URL isn.t https" "$out" && ! grep -qi "ignores X-Forwarded-Proto" "$out"' || show "$out"
@@ -587,7 +592,7 @@ check "exits 0 and changes ID 7 (the login goes into the SQL as hex)" \
   '[ "$rc" -eq 0 ] && grep -qE "^sudo .*-u www-data wp --path=/var/www/html user update 7 --prompt=user_pass$" "$state/argv"' \
   || show "$err"
 check "  the file is 7-<time>.txt and stdout names user ID 7, never the login" \
-  'password_files | grep -qE "/7-[0-9]{8}-[0-9]{6}\.txt$" && grep -qF "user ID 7" "$out" && ! grep -qiF "brien" "$out"'
+  'grep -qE "/7-[0-9]{8}-[0-9]{6}\.txt$" < <(password_files) && grep -qF "user ID 7" "$out" && ! grep -qiF "brien" "$out"'
 
 echo
 echo "Refusals that change nothing"

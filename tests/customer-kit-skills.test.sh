@@ -17,7 +17,8 @@
 #              personas the images carry: every host, database name and database user the personas name is
 #              filled in, no password's value is in the text, each persona names only its own app's settings,
 #              and both say the same about the kit
-#   health     verify-health.sh of both skills on the new kit
+#   health     verify-health.sh of both skills on the new kit, each app's df reading its volume as a disk of its
+#              own (tests/lib/df-volume), however full this machine's disk is
 #   commands   every command in the four Customer Kit texts, run as written, in the order of each text:
 #              limesurvey's playbooks/customer-kit-suitecrm-link.md and reference/customer-kit.md, and suitecrm's
 #              playbooks/customer-kit-limesurvey-link.md and reference/customer-kit.md
@@ -342,6 +343,16 @@ for svc in "${services[@]}"; do
         --memory 1g --memory-swap 1g --cpus "${cpus[${svc}]}" --env-file "${work}/${svc}.env" ${mounts[${svc}]} \
         "${image[${svc}]}" > /dev/null || { echo "customer-kit-skills: ${svc} did not start" >&2; exit 1; }
 done
+# The apps' volumes are on this machine's disk, so the real df would give both skills' verify-health.sh how full the
+# machine is, and a machine 95% full made their reports RED (D501-563). tests/lib/df-volume, which the two test stacks
+# use too, reports each volume as a disk of its own.
+for svc in limesurvey suitecrm; do
+    if ! docker cp -q "${here}/lib/df-volume" "$(c "${svc}"):/usr/local/bin/df" ||
+        ! docker exec -u root "$(c "${svc}")" sh -c 'chown root:root /usr/local/bin/df && chmod 755 /usr/local/bin/df'; then
+        echo "customer-kit-skills: tests/lib/df-volume did not go into ${svc}" >&2
+        exit 1
+    fi
+done
 docker run -d --name "$(c agent)" --hostname magneto-agent --network "${net}" --memory 1g \
     -v "${repo}/plugins/limesurvey:/clouve/skills/limesurvey/plugin:ro" \
     -v "${repo}/plugins/suitecrm:/clouve/skills/suitecrm/plugin:ro" \
@@ -457,6 +468,10 @@ if ! grep -qiE '(change|reset|set) (the )?(suitecrm|crm) admin.s password' "${wo
 
 # --- 4. health -------------------------------------------------------------------------------------------------------
 section "4. Both skills' health reports on the new kit"
+for svc in limesurvey suitecrm; do
+    is "${svc}'s df is tests/lib/df-volume, which reads the volume as a disk of its own" \
+        "$(sha256sum < "${here}/lib/df-volume")" "$(docker exec "$(c "${svc}")" sh -c 'sha256sum < "$(command -v df)"' 2>&1)"
+done
 run "${S_LS}/verify-health.sh"
 if [ "${rc}" -eq 0 ] || [ "${rc}" -eq 2 ]; then ok "limesurvey verify-health.sh is green or amber on a new kit (exit ${rc})"; else bad "limesurvey verify-health.sh is green or amber on a new kit (exit ${rc})" "${out}"; fi
 hasnt "it has no FAIL line" "[FAIL]"

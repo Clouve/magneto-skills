@@ -189,14 +189,15 @@ for f in database.sql.gz upload.tar.gz config.tar.gz plugins.tar.gz; do
     gzip -t "${dir}/${f}" 2> /dev/null || { err "the backup ${name} is damaged: ${f} is not a whole archive"; exit 2; }
 done
 # security.php has to be in the backup as a plain file: the listing's first letter is "-" for one.
-if ! tar -tvzf "${dir}/config.tar.gz" 2> /dev/null | grep -q '^-.* application/config/security\.php$'; then
+if ! config_listing="$(tar -tvzf "${dir}/config.tar.gz" 2> /dev/null)" \
+    || ! grep -q '^-.* application/config/security\.php$' <<< "${config_listing}"; then
     err "the backup ${name} holds no security.php, so its encrypted answers could never be read. It cannot be restored"
     exit 2
 fi
 # backup.sh archives files, folders and links. A device file in an archive is not from backup.sh, and it is the one
 # thing www-data could not unpack, so such a backup is refused here, before anything is changed.
 for f in upload.tar.gz plugins.tar.gz; do
-    if tar -tvzf "${dir}/${f}" 2> /dev/null | cut -c1 | grep -q '[bc]'; then
+    if grep -q '[bc]' < <(tar -tvzf "${dir}/${f}" 2> /dev/null | cut -c1); then
         err "the backup ${name} holds a device file in ${f}, which no backup made by backup.sh has. It cannot be restored"
         exit 2
     fi
@@ -229,8 +230,9 @@ trap finish EXIT
 chmod 711 "${work}"
 install -d -o root -g root -m 755 "${work}/config" || exit 1
 members=()
+config_names="$(tar -tzf "${dir}/config.tar.gz" 2> /dev/null)" || config_names=""
 for f in security.php config.php allowed_hosts.php; do
-    if tar -tzf "${dir}/config.tar.gz" 2> /dev/null | grep -qx "application/config/${f}"; then members+=("application/config/${f}"); fi
+    if grep -qx "application/config/${f}" <<< "${config_names}"; then members+=("application/config/${f}"); fi
 done
 if ! tar -xzf "${dir}/config.tar.gz" -C "${work}/config" --no-same-owner --no-same-permissions "${members[@]}" 2> /dev/null; then err "could not read the backup's config files"; exit 2; fi
 backup_config="${work}/config/application/config"
