@@ -80,7 +80,11 @@ ok() { pass=$((pass + 1)); printf '  ok   %s\n' "$1"; }
 bad() {
     fail=$((fail + 1))
     printf '  FAIL %s\n' "$1"
-    if [ -n "${2:-}" ]; then printf '%s\n' "$2" | head -n 12 | cut -c1-260 | sed 's/^/       | /'; fi
+    if [ -n "${2:-}" ]; then
+        printf '%s\n' "$2" | head -n 12 | cut -c1-260 | sed 's/^/       | /'
+        # and a health report's [FAIL] and [WARN] lines past the first 12, which would hide them (D501-563)
+        awk 'NR > 12 && /^\[(FAIL|WARN)\]/' <<< "$2" | cut -c1-260 | sed 's/^/       | /'
+    fi
 }
 section() { printf '\n%s\n' "$1"; }
 

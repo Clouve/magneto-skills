@@ -149,6 +149,11 @@ bad() {
 }
 section() { printf '\n%s\n' "$1"; }
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "${here}/lib/early-grep.sh"
+early_grep_check ok bad "${here}/nextcloud-scripts.test.sh" || bad "tests/lib/early-grep.sh is there and runs"
+
 # The password the agent holds for the container's clouve-ops account. The fake
 # sshpass accepts only this one, and every run is checked for it (see run_script).
 ops_pw='Ops-Pw-7hQk2Vx9mT'
@@ -2309,6 +2314,10 @@ expect_no_flock() {
 
 # mode_of <path>: the permission bits, e.g. 600
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null || echo unknown; }
+# script_mode <mode>: 0 when an octal mode is executable by its owner and not writable by others. Git keeps only the
+# execute bit (a script is 755 in the repository), and a checkout takes the rest from the umask: 755 under 0022, 775
+# under 0002 (D501-433).
+script_mode() { [[ "$1" =~ ^[0-7]+$ ]] && (( 8#$1 & 8#100 )) && ! (( 8#$1 & 8#002 )); }
 
 # occ_subcommands: the subcommand of each occ call of the last run, in order, on one line
 occ_subcommands() { jq -r '.[3]' "${FAKE_OCC_LOG}" | tr '\n' ' ' | sed 's/ $//'; }
@@ -2522,7 +2531,7 @@ expect_no_password_text() {
   local file found=""
   for file in "${case_dir}/stdout" "${case_dir}/stderr" "${FAKE_CALLS}" "${FAKE_OCC_LOG}" "${FAKE_ARGV_LOG}"; do
     [ -f "${file}" ] || continue
-    if sed "s/${pw_alphabet}//g" "${file}" | grep -oE "${pw_alphabet_re}{20,}" | grep -E '[A-Z]' | grep -E '[a-z]' | grep -qE '[2-9]'; then found+=" $(basename "${file}")"; fi
+    if grep -qE '[2-9]' < <(sed "s/${pw_alphabet}//g" "${file}" | grep -oE "${pw_alphabet_re}{20,}" | grep -E '[A-Z]' | grep -E '[a-z]'); then found+=" $(basename "${file}")"; fi
   done
   if [ -z "${found}" ]; then ok "${case_label}: nothing in the output or the logs looks like a password"
   else bad "${case_label}: something that looks like a password is in:${found}"; fi
@@ -2700,13 +2709,18 @@ br_job_cleanup() {
 occ_cmd='php /var/www/html/occ --no-interaction --no-warnings'
 ssh_o='-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10'
 
+section "script_mode: what a script's mode has to mean, whatever the umask (D501-433)"
+if script_mode 755 && script_mode 775 && ! script_mode 777 && ! script_mode 644 && ! script_mode 664 && ! script_mode unknown; then
+  ok "script_mode takes 755 and 775, and refuses 777, 644, 664 and an unknown mode"
+else bad "script_mode takes 755 and 775, and refuses 777, 644, 664 and an unknown mode"; fi
+
 section "occ.sh: the file"
 if [ ! -f "${occ_sh}" ]; then
   bad "occ.sh exists" "${occ_sh}"
 else
   mode="$(stat -c %a "${occ_sh}" 2>/dev/null || stat -f %Lp "${occ_sh}" 2>/dev/null || echo unknown)"
-  if [ -x "${occ_sh}" ] && [ "${mode}" = 755 ]; then ok "occ.sh is executable, mode 755"
-  else bad "occ.sh must be executable with mode 755 (it is ${mode})"; fi
+  if [ -x "${occ_sh}" ] && script_mode "${mode}"; then ok "occ.sh is executable and not world-writable (mode ${mode}; 755 in git)"
+  else bad "occ.sh must be executable and not world-writable (it is ${mode})"; fi
   if [ "$(head -n 1 "${occ_sh}")" = '#!/usr/bin/env bash' ]; then ok "occ.sh starts with #!/usr/bin/env bash"
   else bad "occ.sh does not start with #!/usr/bin/env bash"; fi
   if grep -qE '^[[:space:]]*set[[:space:]]+-[A-Za-z]*x' "${occ_sh}"; then bad "occ.sh turns on set -x, which would print the password"
@@ -5262,7 +5276,7 @@ expect_eq "stderr is empty" "" "${err}"
 
 for f in "${occ_sh}" "${health_sh}"; do
   new_case "$(basename "${f}") takes the options from the lib"
-  if grep -vE '^[[:space:]]*#' "${f}" | grep -qE 'StrictHostKeyChecking|UserKnownHostsFile|ConnectTimeout'; then bad "${case_label}: it writes ssh options itself"
+  if grep -qE 'StrictHostKeyChecking|UserKnownHostsFile|ConnectTimeout' < <(grep -vE '^[[:space:]]*#' "${f}"); then bad "${case_label}: it writes ssh options itself"
   else ok "${case_label}: it writes no ssh option itself"; fi
   if grep -qE '^\. "\$\{script_dir\}/lib/nextcloud-ssh\.sh"' "${f}"; then ok "${case_label}: it sources lib/nextcloud-ssh.sh"
   else bad "${case_label}: it does not source lib/nextcloud-ssh.sh"; fi
@@ -5334,7 +5348,7 @@ else
   else ok "verify-health.sh never turns on set -x"; fi
   if grep -qE '^[[:space:]]*(export|declare -x|typeset -x)[[:space:]]' "${health_sh}"; then bad "verify-health.sh exports a variable; SSHPASS and MYSQL_PWD are set on their commands only"
   else ok "verify-health.sh exports no variable"; fi
-  if grep -vE '^[[:space:]]*#' "${health_sh}" | grep -qE '(sshpass[[:space:]]+-p|mysql[^|]*[[:space:]]-p[^[:space:]]|--password=)'; then bad "verify-health.sh puts a password on a command line"
+  if grep -qE '(sshpass[[:space:]]+-p|mysql[^|]*[[:space:]]-p[^[:space:]]|--password=)' < <(grep -vE '^[[:space:]]*#' "${health_sh}"); then bad "verify-health.sh puts a password on a command line"
   else ok "verify-health.sh puts no password on a command line"; fi
 fi
 
@@ -6326,11 +6340,12 @@ expect_script_file() {
   local f="$1" n="$2" m
   if [ ! -f "${f}" ]; then bad "${n} exists" "${f}"; return; fi
   m="$(mode_of "${f}")"
-  if [ "${m}" = 755 ]; then ok "${n} has mode 755"; else bad "${n} must have mode 755 (it is ${m})"; fi
+  if script_mode "${m}"; then ok "${n} is executable and not world-writable (mode ${m}; 755 in git)"
+  else bad "${n} must be executable and not world-writable (it is ${m})"; fi
   if [ "$(head -n 1 "${f}")" = '#!/usr/bin/env bash' ]; then ok "${n} starts with #!/usr/bin/env bash"; else bad "${n} does not start with #!/usr/bin/env bash"; fi
   if grep -qE '^[[:space:]]*(set[[:space:]]+-[A-Za-z]*x|set[[:space:]]+-o[[:space:]]+xtrace)' "${f}"; then bad "${n} turns on set -x"; else ok "${n} never turns on set -x"; fi
   if grep -qE '^[[:space:]]*(export|declare -x|typeset -x)[[:space:]]' "${f}"; then bad "${n} exports a variable"; else ok "${n} exports no variable"; fi
-  if grep -vE '^[[:space:]]*#' "${f}" | grep -qE '(sshpass[[:space:]]+-p|mariadb[^|]*[[:space:]]-p[^[:space:]]|mysql[^|]*[[:space:]]-p[^[:space:]]|--password=)'; then bad "${n} puts a password on a command line"
+  if grep -qE '(sshpass[[:space:]]+-p|mariadb[^|]*[[:space:]]-p[^[:space:]]|mysql[^|]*[[:space:]]-p[^[:space:]]|--password=)' < <(grep -vE '^[[:space:]]*#' "${f}"); then bad "${n} puts a password on a command line"
   else ok "${n} puts no password on a command line"; fi
 }
 
@@ -7779,7 +7794,7 @@ if [ -f "${run_in_sh}" ]; then
   expect_eq "it loads the ops password with the repo's loader line, once" 1 "$(grep -cxF ': "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"' "${run_in_sh}")"
   if grep -qE '^\. "\$\{script_dir\}/lib/nextcloud-ssh\.sh" \|\| exit 1$' "${run_in_sh}" && grep -qE '^mapfile -t ssh_opts < <\(nc_ssh_options\)$' "${run_in_sh}"; then ok "run-in-nextcloud.sh takes its ssh options from lib/nextcloud-ssh.sh"
   else bad "run-in-nextcloud.sh should source lib/nextcloud-ssh.sh and read nc_ssh_options"; fi
-  if grep -vE '^[[:space:]]*#' "${run_in_sh}" | grep -qE 'StrictHostKeyChecking|UserKnownHostsFile|ConnectTimeout'; then bad "run-in-nextcloud.sh writes ssh options itself"; else ok "run-in-nextcloud.sh writes no ssh option itself"; fi
+  if grep -qE 'StrictHostKeyChecking|UserKnownHostsFile|ConnectTimeout' < <(grep -vE '^[[:space:]]*#' "${run_in_sh}"); then bad "run-in-nextcloud.sh writes ssh options itself"; else ok "run-in-nextcloud.sh writes no ssh option itself"; fi
   if grep -qE '^[[:space:]]*export[[:space:]]+SSHPASS' "${run_in_sh}"; then bad "run-in-nextcloud.sh exports SSHPASS"; else ok "run-in-nextcloud.sh never exports SSHPASS"; fi
 fi
 

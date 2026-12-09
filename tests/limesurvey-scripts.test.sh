@@ -93,7 +93,11 @@ ok() { pass=$((pass + 1)); printf '  ok   %s\n' "$1"; }
 bad() {
     fail=$((fail + 1))
     printf '  FAIL %s\n' "$1"
-    if [ -n "${2:-}" ]; then printf '%s\n' "$2" | head -n 12 | cut -c1-240 | sed 's/^/       | /'; fi
+    if [ -n "${2:-}" ]; then
+        printf '%s\n' "$2" | head -n 12 | cut -c1-240 | sed 's/^/       | /'
+        # and a health report's [FAIL] and [WARN] lines past the first 12, which would hide them (D501-563)
+        awk 'NR > 12 && /^\[(FAIL|WARN)\]/' <<< "$2" | cut -c1-240 | sed 's/^/       | /'
+    fi
 }
 section() { printf '\n%s\n' "$1"; }
 
@@ -115,7 +119,7 @@ code() { if [ "${rc}" -eq "$2" ]; then ok "$1 (exit $2)"; else bad "$1 (exit ${r
 # has LABEL TEXT / hasnt LABEL TEXT: the last run's output
 has() { if [[ "${out}" == *"$2"* ]]; then ok "$1"; else bad "$1" "wanted: $2
 in:     ${out}"; fi; }
-hasnt() { if [[ "${out}" != *"$2"* ]]; then ok "$1"; else bad "$1" "did not want: $2"; fi; }
+hasnt() { if [[ "${out}" != *"$2"* ]]; then ok "$1"; else bad "$1" "did not want: $2"$'\n'"$(grep -F -- "$2" <<< "${out}")"; fi; }
 surveys() { db_sql "${stack}" 'select count(*) from lime_surveys'; }
 remote_leftovers() { app_root "${stack}" 'ls -d /tmp/clouve-ls.* /tmp/clouve-ls-db.* /tmp/clouve-ls-import.* /tmp/clouve-ls-restore.* 2> /dev/null | wc -l'; }
 maintenance() { db_sql "${1:-${stack}}" "select coalesce((select stg_value from lime_settings_global where stg_name = 'maintenancemode'), 'off')"; }
@@ -189,9 +193,10 @@ if [ "${#keys_values[@]}" -ge 2 ]; then ok "the test knows the values of securit
 if [ "${LS_TEST_OFFLINE:-0}" = 1 ]; then
     echo "  skip install.sh on an agent without the packages (LS_TEST_OFFLINE=1: it needs the Ubuntu package archive)"
 else
-    # install.sh where the packages are missing: a plain Ubuntu 24.04, as the agent is, with nothing added.
+    # install.sh where the packages are missing: a plain Ubuntu 24.04, as the agent is, with nothing added. --quiet
+    # keeps Docker's pull lines out of the answer on a machine that doesn't have the image yet (a failed pull still says why).
     docker rm -f "${LS_TEST_PREFIX}install" > /dev/null 2>&1
-    fresh="$(docker run --rm --name "${LS_TEST_PREFIX}install" --memory 1g -v "${ls_repo_root}/plugins/limesurvey:/clouve/skills/limesurvey/plugin:ro" ubuntu:24.04 \
+    fresh="$(docker run --rm --quiet --name "${LS_TEST_PREFIX}install" --memory 1g -v "${ls_repo_root}/plugins/limesurvey:/clouve/skills/limesurvey/plugin:ro" ubuntu:24.04 \
         bash -c 'cd /clouve/skills/limesurvey/plugin && bash install.sh > /tmp/first 2>&1; echo "first=$?"; grep -c "installing missing packages" /tmp/first; for p in default-mysql-client openssh-client sshpass jq curl; do dpkg-query -W -f "\${Status}\n" "$p" 2> /dev/null | grep -c "^install ok installed$"; done | tr "\n" " "; echo; bash install.sh > /tmp/second 2>&1; echo "second=$?"; grep -c "already present" /tmp/second; command -v ssh sshpass jq curl mysql | wc -l' 2>&1 | tr '\n' ' ')"
     is "install.sh on an agent without the packages installs all five, and a second run finds them" "first=0 1 1 1 1 1 1  second=0 1 5 " "${fresh}"
 fi
@@ -1223,6 +1228,15 @@ app_root 1 'rmdir /var/www/html/clouve.untrusted-20261112T204107Z'
 # ---------------------------------------------------------------------------
 section "12. backup.sh and verify-health.sh"
 # ---------------------------------------------------------------------------
+# The stack's df (tests/lib/df-volume) reports the volume as a disk of its own, however full the test machine's disk is:
+# it counts as used what is under /var/www/html but not in upload/, a volume of its own, keeps the real free space, and
+# its size and percentage follow from those two. tests/df-volume.test.sh checks the nested volume to the megabyte.
+df_line="$(app_root 1 'df -PB1 /var/www/html' | awk 'NR == 2')"
+real_free="$(app_root 1 '/usr/bin/df -PB1 /var/www/html' | awk 'NR == 2 { print $4 }')"
+volume_used="$(app_root 1 'echo $(($(du -sxB1 /var/www/html | cut -f 1) - $(du -sxB1 /var/www/html/upload | cut -f 1)))')"
+is "the app's df counts as used what the volume holds, give or take 64 MB" "yes" "$(awk -v du="${volume_used}" '{ d = $3 - du; if (d < 0) d = -d; print (du != "" && d <= 67108864) ? "yes" : "no: " $0 " (du " du ")" }' <<< "${df_line}")"
+is "and the real free space, give or take 1 GB" "yes" "$(awk -v free="${real_free}" '{ d = $4 - free; if (d < 0) d = -d; print (free != "" && d <= 1073741824) ? "yes" : "no: " $0 " (real free " free ")" }' <<< "${df_line}")"
+is "its size is the two together, and its percentage is of that size" "yes" "$(awk '{ print ($2 > 0 && $2 == $3 + $4 && $5 == int(($3 * 100 + $2 - 1) / $2) "%") ? "yes" : "no: " $0 }' <<< "${df_line}")"
 run "$S/verify-health.sh"
 code "before any backup the report is AMBER" 2
 has "because there is no backup yet" "[WARN] backups"

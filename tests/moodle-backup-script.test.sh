@@ -33,6 +33,11 @@ FAILED=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAILED=1; }
 
+# The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
+# shellcheck source=lib/early-grep.sh
+. "$ROOT/tests/lib/early-grep.sh"
+early_grep_check pass fail "$ROOT/tests/moodle-backup-script.test.sh" || fail "tests/lib/early-grep.sh is there and runs"
+
 bin="$work/bin"
 mkdir -p "$bin" "$work/home"
 
@@ -82,7 +87,7 @@ rc=$?
 dump="$(find "$work/home/backups" -name db.sql.gz 2>/dev/null | head -n 1)"
 archive="$(find "$work/home/backups" -name moodledata.tar.gz 2>/dev/null | head -n 1)"
 if [ "$rc" -eq 0 ] && [ -s "$dump" ] && [ -s "$archive" ] \
-  && gzip -dc "$dump" | grep -q '^CREATE TABLE `mdl_config`'; then
+  && sql="$(gzip -dc "$dump")" && grep -q '^CREATE TABLE `mdl_config`' <<< "$sql"; then
   pass "backup.sh exits 0 with a database dump and a dataroot archive"
 else
   fail "backup.sh exits 0 with a database dump and a dataroot archive (exit $rc)"

@@ -5,7 +5,7 @@
 # Starts a throwaway SuiteCRM 8.10.2 stack in Docker for the suitecrm plugin's tests and takes it down again:
 #   <prefix>-db-<id>     MariaDB 12.3
 #   <prefix>-app-<id>    SuiteCRM, with the clouve-ops sshd (the stand-in image built from app.Dockerfile,
-#                        or the real image named in SC_STACK_APP_IMAGE)
+#                        or the real image named in SC_STACK_APP_IMAGE), and tests/lib/df-volume as its df
 #   <prefix>-agent-<id>  the Magneto Agent's stand-in: the sibling settings in its login shells, a fake
 #                        clv-secret, and the plugin mounted read-only at /clouve/skills/suitecrm/plugin
 # on the network <prefix>-net-<id>, with one volume for the app and one for the database. No host port is
@@ -87,6 +87,10 @@ sc_stack_up() {
         -e "SUITECRM_ADMIN_USER=${SC_ADMIN_USER}" -e "SUITECRM_ADMIN_PASSWORD=${SC_PW_ADMIN}" \
         -e SUITECRM_INSTALL_DEMO_DATA=no -e "CLOUVE_OPS_PASSWORD=${SC_PW_OPS}" \
         -v "${SC_VOL_APP}:/var/www/html" "$(sc_stack_app_image)" > /dev/null || return 1
+    # The volume is on this machine's disk, so the real df would give verify-health.sh how full the machine is
+    # (tests/lib/df-volume says why it reports the volume as a disk of its own).
+    docker cp -q "${SC_STACK_DIR}/../df-volume" "${SC_APP}:/usr/local/bin/df" || return 1
+    docker exec -u root "${SC_APP}" sh -c 'chown root:root /usr/local/bin/df && chmod 755 /usr/local/bin/df' || return 1
     docker run -d --name "${SC_AGENT}" --network "${SC_NET}" --memory 1g \
         -v "${SC_STACK_PLUGIN}:/clouve/skills/suitecrm/plugin:ro" "${SC_STACK_PREFIX}-agent:1" > /dev/null || return 1
     # The agent's settings and secrets, as its sidecar-env-fetcher would leave them.
@@ -118,7 +122,7 @@ EOS
 sc_stack_wait() {
     local i
     for i in $(seq 1 180); do
-        if docker exec "${SC_APP}" sh -c 'curl -fsS -m 5 http://localhost/session-status 2>/dev/null' 2> /dev/null | grep -q '"installed":true'; then
+        if grep -q '"installed":true' < <(docker exec "${SC_APP}" sh -c 'curl -fsS -m 5 http://localhost/session-status 2>/dev/null' 2> /dev/null); then
             if sc_agent 'SSHPASS="$(clv-secret CLOUVE_OPS_PASSWORD)" sshpass -e ssh -n -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 clouve-ops@${SUITECRM_HOST} true' > /dev/null 2>&1; then
                 return 0
             fi

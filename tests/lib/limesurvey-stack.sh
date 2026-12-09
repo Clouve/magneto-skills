@@ -206,14 +206,18 @@ ls_stack_up() {
 }
 
 # ls_helper_install N: puts the tests' back door (limesurvey-standin/test-helper.php) and the skill's remote/lib,
-# which it starts LimeSurvey with, into app N, outside the volumes
+# which it starts LimeSurvey with, into app N, outside the volumes, and the tests' df (tests/lib/df-volume)
 ls_helper_install() {
     local app
     app="$(ls_app "$1")"
     docker exec -u root "${app}" sh -c 'rm -rf /opt/lss-test && mkdir -p /opt/lss-test/remote' || return 1
     docker cp -q "${ls_repo_root}/plugins/limesurvey/skills/limesurvey/scripts/remote/lib" "${app}:/opt/lss-test/remote/lib" || return 1
     docker cp -q "${ls_standin}/test-helper.php" "${app}:/opt/lss-test/helper.php" || return 1
-    docker exec -u root "${app}" chmod -R a+rX /opt/lss-test
+    docker exec -u root "${app}" chmod -R a+rX /opt/lss-test || return 1
+    # The volumes are on this machine's disk, so the real df would give verify-health.sh how full the machine is
+    # (tests/lib/df-volume says why it reports each volume as a disk of its own).
+    docker cp -q "${ls_lib_dir}/df-volume" "${app}:/usr/local/bin/df" || return 1
+    docker exec -u root "${app}" sh -c 'chown root:root /usr/local/bin/df && chmod 755 /usr/local/bin/df'
 }
 
 # helper N: sends the JSON request on stdin to the tests' back door in app N, and prints its one-line reply
