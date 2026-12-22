@@ -13,7 +13,7 @@ All three should match. If code > config/DB, an upgrade is pending. Gibbon's `Up
 ## The two upgrade paths
 
 1. **Upstream** — user uploads new files over the old ones and visits `/update.php`. That page includes `gibbon.php`, instantiates `Gibbon\Database\Updater`, calls `$updater->update()` which walks `CHANGEDB.php`, then clears `uploads/cache/` and `var/log/`.
-2. **Clouve** — on container start, if `/var/www/html/clouve/installed/$GIBBON_VERSION` is absent but `config.php` exists, [upgrade.sh](../../image/installer/upgrade.sh) runs:
+2. **Clouve** — on container start, if `/var/www/html/clouve/installed/$GIBBON_VERSION` is absent but `config.php` exists, `apps/gibbon/image/installer/upgrade.sh` (in Clouve's magneto repo) runs:
    ```
    cp -prf /clouve/gibbon/gibbon-$GIBBON_VERSION/* /var/www/html/
    cp -prf /clouve/gibbon/gibbon-$GIBBON_VERSION/.[a-zA-Z0-9]* /var/www/html/

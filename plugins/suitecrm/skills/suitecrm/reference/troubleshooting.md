@@ -90,16 +90,17 @@ SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e s
 | `upgrade-state.sh` prints a `State folder:` or `Backups folder:` line, or `verify-health.sh` warns on `state-dir` | A folder that has to be root's is not, or the image moved one aside. Nothing in it was read | The line itself | Clouve support. Never put the folder back, rename it or remove it: it may hold a backup |
 | A script answers 255, or `verify-health.sh` fails on `channel` | The container can't be reached: it is restarting, or the platform hid it because its health check fails | `verify-health.sh`: do `web` and `database` fail too | Wait a minute and try again. Before you repeat a change, read the state back: the script may have finished. If it stays down, tell the user and Clouve support |
 | `sql-read.sh` answers 64 | The query broke one of its rules | The message, which names the rule | [data-model.md](data-model.md#what-sql-readsh-refuses). A `*` on `users`, a table that is refused whole or a second statement are the usual ones |
-| In the Customer Kit, survey responses no longer arrive as leads | The main admin's password was changed, the admin was deactivated, or the client "LimeSurvey Integration" is gone | The client query, and `users.sh show` with the main admin's login | [customer-kit.md](customer-kit.md#what-breaks-it-and-the-fix) |
+| In the Customer Kit, survey responses no longer arrive as leads | SuiteCRM's start couldn't set up the link and turned its user off, or someone changed the user `limesurvey-link`, its role, the client "LimeSurvey Integration (Clouve)" or the link's logic hooks | The user query and the client query below, then the checks in [customer-kit.md](customer-kit.md#read-only-checks) | A restart of SuiteCRM's container puts the link right: Clouve support's step ([customer-kit.md](customer-kit.md#what-breaks-it-and-the-fix)) |
 
 ```bash
 /clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/run-in-suitecrm.sh --check
-/clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/sql-read.sh --table 'SELECT id, name, deleted, allowed_grant_type FROM oauth2clients WHERE name = "LimeSurvey Integration"'
+/clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/sql-read.sh --table 'SELECT id, user_name, status, is_admin, portal_only FROM users WHERE deleted = 0 AND user_name = "limesurvey-link"'
+/clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/sql-read.sh --table 'SELECT name, allowed_grant_type, assigned_user_id FROM oauth2clients WHERE deleted = 0 AND id = "789aa2c1-b3d0-4e01-8c99-ddac7afa01c9"'
 ```
 
 ## When it is Clouve support's step
 
-Clouve's staff have a runbook for this image, under "Staff runbook" in the image's README (<https://github.com/Clouve/magneto/blob/main/apps/suitecrm/README.md>). When you write up a support request, name the heading that covers the case, so that support knows which step is meant. Nothing under those headings is yours to run.
+Clouve's staff have a runbook for this image, under "Staff runbook" in the image's README (<https://github.com/Clouve/magneto/blob/develop/apps/suitecrm/README.md>). When you write up a support request, name the heading that covers the case, so that support knows which step is meant. Nothing under those headings is yours to run.
 
 | What you found | The runbook's heading |
 |---|---|

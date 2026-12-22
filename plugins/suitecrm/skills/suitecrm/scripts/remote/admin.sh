@@ -41,10 +41,12 @@
 #   loops-paused           staff's own pause for both loops
 #   needs-attention        why the container waits and starts no SuiteCRM, written for the AI Assistant, which
 #                          can't read the container's log. name=value lines: reason (the words of the image's
-#                          [clouve-upgrade] FAILED line, or of its log line about a restore; never a password),
+#                          [clouve-upgrade] FAILED or [clouve-start] STOPPED line, or of its log line about a restore; never a password),
 #                          since (UTC), from (the version on the volume, as that line names it), to (the
-#                          image's version) and kind (repair: a person has to repair the site; restore: the
-#                          image waits for this skill's restore). It is there only while the container waits.
+#                          image's version), kind (repair: a person has to repair the site; password: the start
+#                          waits for the deployment's password; restore: the image waits for this skill's
+#                          restore) and last_good (UTC, the last start that found the site
+#                          installed, or empty; images before 5.0.3 don't write it). It is there only while the container waits.
 #   aside/                 the customer's upload folders while SuiteCRM's first upgrade command runs
 #   <from>-to-<to>/        the backup the last upgrade kept
 # A new install has no such folder. The image makes it at its first upgrade, and this skill's restore makes it.
@@ -59,7 +61,8 @@
 # it is a version number.
 #
 # The lines state prints:
-#   pid1, pid1_seconds            the name of PID 1, and how long it has been running
+#   pid1, pid1_seconds            the container's main process (sc_pid1: apache2 once Apache serves), and how long
+#                                 PID 1 has been running
 #   waiting                       attention, restoring or nothing: the page the image's stand-in shows while
 #                                 the container waits (the image marks it with a file of root's in /run):
 #                                 attention when it found a site it must not start and a person has to
@@ -319,14 +322,14 @@ case "${1:-}" in
                 busy="$(sc_busy_reason)"
                 ;;
             *)
-                # Nothing in the folder is read. The stamp at the top of the install and PID 1 are outside it.
+                # Nothing in the folder is read. The stamp at the top of the install and the processes are outside it.
                 stamp=''
                 busy=''
                 if [ -e "${sc_root}/.clouve-install-in-progress" ]; then
                     stamp="${sc_root}/.clouve-install-in-progress"
                     busy="SuiteCRM is being installed (the image's install-in-progress stamp is there). Wait for the start-up to finish."
                 elif [ "${pid1}" != apache2 ]; then
-                    busy="SuiteCRM's container is still starting, or waiting (PID 1 is ${pid1:-unknown}, not Apache)."
+                    busy="SuiteCRM's container is still starting, or waiting (it runs ${pid1:-its start-up}, not Apache)."
                 fi
                 printf 'install_stamp=%s\n' "${stamp}"
                 phase=unknown
@@ -368,7 +371,7 @@ case "${1:-}" in
             printf 'attention_kind=%s\n' "$(attention_value kind | tr -cd 'abcdefghijklmnopqrstuvwxyz' | cut -c1-20)"
         fi
         if [ "${dir_state}" = trusted ]; then
-            for f in state upgrade-failed upgrade-skipped upgrade-console.log scheduler-held scheduler-hold-placed restore-in-progress loops-paused needs-attention aside; do
+            for f in installed installing last-good state upgrade-failed upgrade-skipped upgrade-console.log scheduler-held scheduler-hold-placed restore-in-progress loops-paused needs-attention aside; do
                 if [ -e "./${f}" ] || [ -L "./${f}" ]; then printf 'state_file=%s\n' "${f}"; fi
             done
         fi

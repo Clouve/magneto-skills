@@ -4,15 +4,15 @@ How a fresh WordPress site comes up differs completely between the two shapes: t
 
 ## The "is it installed?" sentinel
 
-WordPress has no marker file — **install state is the populated `wp_options` table.** The Clouve entrypoint's own probe is literally:
+WordPress itself has no marker file — **its install state is the `wp_options` table.** From 5.0.3 the Clouve entrypoint also keeps root's record in `/var/www/html/.clouve-state/` (`installing`, `installed`, `last-good`, and `needs-attention` when a start stops; [architecture.md](architecture.md) step 3), and its own test of the table is:
 
 ```sql
--- [TCP-mysql] the entrypoint's exact check (prefix HARDCODED to wp_,
--- ignoring WORDPRESS_TABLE_PREFIX — SKILL.md principle 10)
+-- [TCP-mysql] the entrypoint's check, with the deployment's WORDPRESS_TABLE_PREFIX (wp_ by default;
+-- 5.0.2 hardcoded wp_options here — SKILL.md principle 10)
 SELECT 1 FROM wp_options LIMIT 1;
 ```
 
-Errors (table missing) ⇒ not installed; any row ⇒ installed. For your own diagnosis, use the richer probe:
+An answer ⇒ installed; MySQL's error 1146, or no such table in information_schema ⇒ not installed; any other error 5 times ⇒ the start ends and the next one asks again. A table gone on a volume that holds a site stops the start for support: it is never installed again. For your own diagnosis, use the richer probe:
 
 ```sql
 -- [TCP-mysql]
@@ -27,19 +27,20 @@ Over HTTP alone, "not installed" is unmistakable:
 
 ```bash
 # [HTTP] an uninstalled site redirects to the browser installer
-curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|location)'
+curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|location|X-Clouve-Standin)'
 # → Location: .../wp-admin/install.php  ⇒ not installed
+# → X-Clouve-Standin: wordpress         ⇒ a stand-in answers: stopped, or being set up (troubleshooting.md § When a stand-in answers)
 ```
 
 ## Shape A — auto-install from env
 
-First boot on the packaged app, per the [entrypoint](https://github.com/Clouve/magneto/blob/develop/apps/wordpress/image/installer/entrypoint.sh) (full sequence in [architecture.md](architecture.md)): core files extracted and `wp-config.php` generated from `WORDPRESS_*` env → DB wait → `wp_options` probe finds nothing → fresh-install path runs:
+First boot on the packaged app, per the [entrypoint](https://github.com/Clouve/magneto/blob/develop/apps/wordpress/image/installer/entrypoint.sh) (full sequence in [architecture.md](architecture.md)): DB wait → the install gate finds a new volume and no table with the site's prefix → core files copied in and `wp-config.php` written from `WORDPRESS_*` env, as www-data → fresh-install path runs:
 
 ```
-wp core install --url --title --admin_user --admin_password --admin_email --skip-email --allow-root
+wp core install --url --title --admin_user --admin_email --skip-email
 ```
 
-fed from `WORDPRESS_SITE_URL`, `WORDPRESS_SITE_TITLE`, `WORDPRESS_ADMIN_USER` (`{firstName}_{lastName}`), `WORDPRESS_ADMIN_PASSWORD` (platform-generated), `WORDPRESS_ADMIN_EMAIL` — then timezone `UTC`, permalinks `/%postname%/`, hard rewrite flush. `--skip-email` means no "new site" email is sent; the admin credentials live in the platform's deployment config, and the user reads them from the Clouve UI. Note the standing caveat: those env vars reflect *first-install* values — a later in-app password change does **not** update them ([rotate-admin-credentials playbook](../playbooks/rotate-admin-credentials.md)).
+with no password (wp-cli makes a random one), then the admin's password is set from `WORDPRESS_ADMIN_PASSWORD`, given to wp-cli on its stdin, never on a command line. It runs as www-data, as every wp-cli call of the start is from 5.0.3 (5.0.2 ran it as root with `--allow-root`), and is fed from `WORDPRESS_SITE_URL`, `WORDPRESS_SITE_TITLE`, `WORDPRESS_ADMIN_USER` (`{firstName}_{lastName}`), `WORDPRESS_ADMIN_PASSWORD` (platform-generated), `WORDPRESS_ADMIN_EMAIL` — then timezone `UTC`, permalinks `/%postname%/`, hard rewrite flush. `--skip-email` means no "new site" email is sent; the admin credentials live in the platform's deployment config, and the user reads them from the Clouve UI. Note the standing caveat: those env vars reflect *first-install* values — a later in-app password change does **not** update them ([rotate-admin-credentials playbook](../playbooks/rotate-admin-credentials.md)).
 
 No human action is required; by the time the healthcheck goes green the site should answer logged-out traffic on `/`.
 
@@ -50,16 +51,17 @@ The stock image writes `wp-config.php` from env and starts Apache; with an empty
 - **The install page is unauthenticated.** Between deploy and someone completing the wizard, *anyone* who reaches the URL can claim the site (standard WordPress behavior, not Clouve-specific). A Shape B deploy that sat uninstalled for a while deserves a suspicious `wp_users` check afterwards.
 - **Nobody else will finish it.** If the user reports "my new site shows a setup screen," that is not a fault — walk them through the wizard; you cannot complete it for them from the agent (it wants their chosen credentials), though you *can* confirm DB readiness first: `[TCP-mysql] SELECT 1` against `${WORDPRESS_DB_HOST}` with the `WORDPRESS_DB_*` creds.
 
-## First-boot races and their signatures (Shape A)
+## First-boot failures and their signatures (Shape A)
 
-The entrypoint runs `set +e` — apart from two explicit exits, failures are logged and Apache starts anyway. **Pod Running ≠ installed.** The known races:
+From 5.0.3 a failed first install ends the start before Apache, and the next start does the install again from the start. **Pod Running ≠ installed** still holds: a start that stops keeps its pod Running behind a stand-in page. The signatures:
 
 | Symptom | Cause | What happens next |
 |---|---|---|
-| Container exits (code 1) early, restarts, comes good | Step-1 race: the official entrypoint gets a fixed 5s to extract core; on a slow/cold volume `wp-load.php` isn't there yet → explicit `exit 1` | Usually self-heals on restart — extraction resumes/completes. Persistent crash-looping here means a genuinely stuck volume: surface it, route to support |
-| Container exits after ~5 minutes of retry logs | DB wait exhausted (60 × 5s of `SELECT 1`) → explicit `exit 1` | Check the DB container; note the marketplace manifest **disables the DB healthcheck**, so the platform won't restart a wedged DB for you |
-| Site up but `wp_options` half-empty, admin login fails | A step *after* the explicit exits failed under `set +e` (e.g. `wp core install` errored) and Apache started anyway | Run the verification below; a broken fresh install with **no content** is a candidate for a clean re-deploy via the platform rather than in-place surgery |
-| Two families of tables: `wp_*` **and** `<prefix>_*` | Non-default `WORDPRESS_TABLE_PREFIX`: the hardcoded `wp_options` probe says "not installed" every boot → repeated `wp core install` created a second site in the same DB | Detect with `[TCP-mysql] SHOW TABLES;`. Do not improvise a merge — this is a backup-then-support situation; the prevention is principle 10 |
+| Container exits after ~5 minutes of retry logs | DB wait exhausted (60 tries of `SELECT 1`) → explicit `exit 1` | Check the DB container; note the marketplace manifest **disables the DB healthcheck**, so the platform won't restart a wedged DB for you |
+| Port 80 answers "WordPress is being set up" with the header `X-Clouve-Standin: wordpress` | The first install is running | Wait. Past the set-up's limit (30 minutes by default) the start stops (next row) and the next start installs again |
+| Container exits non-zero during a first install, restarts, then serves | `wp core install` or its password step failed, or the pod was killed part way | The next start logs that the first install was cut off, removes the cut install's tables and files, and installs again. If it keeps failing, surface it and route to Clouve support |
+| Port 80 answers "WordPress needs Clouve support" with the header `X-Clouve-Standin: wordpress` | The start stopped: `sudo cat /var/www/html/.clouve-state/needs-attention` (over `clouve-ops`) gives the reason | Tell the owner the reason. Never remove the note or `.clouve-state/installed`, and never empty the volume: Clouve support repairs the site, or restores it from a backup |
+| Two families of tables: `wp_*` **and** `<prefix>_*` | `WORDPRESS_TABLE_PREFIX` changed under 5.0.2, whose hardcoded `wp_options` probe then installed a second site into the same DB (from 5.0.3 such a start stops instead, as in the row above) | Detect with `[TCP-mysql] SHOW TABLES;`. Do not improvise a merge — this is a backup-then-support situation; the prevention is principle 10 |
 
 ## Verifying a healthy install (TCP + HTTP only — the live channels)
 

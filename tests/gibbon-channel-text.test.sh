@@ -39,6 +39,13 @@
 # list or a platform dashboard: the text says what the user can do in Gibbon, what the
 # assistant can do over its channels, or to ask Clouve support.
 #
+# From 5.0.3, once the Gibbon image's signal writer has started, the container's stdout
+# carries only Clouve's signal lines, and Apache's and the start's own lines reach the
+# container's log on stderr (D503-570, d361 r4 10.3). When the writer can't start, stdout
+# stays as it was, and Apache's access lines go there (D503-916). Fails on text that says
+# Apache's lines, or anything of the app's, go to the container's stdout;
+# operations-and-signals.md names the container's log, which holds them either way.
+#
 # Run: bash tests/gibbon-channel-text.test.sh
 
 set -uo pipefail
@@ -169,6 +176,18 @@ db_password_both() {
 db_password_both SKILL.md
 db_password_both playbooks/rotate-admin-credentials.md
 db_password_both reference/security.md
+
+# The app's lines are in the container's log, not on its stdout (D503-570, d361 r4 10.3).
+stale "no text says Apache's or the app's lines go to the container's stdout" -i \
+  "(links|goes|go|written|sent) to the container'?s? (own )?stdout|Docker-managed \(stdout\)|^\| *stdout */ *stderr"
+OPS="$SKILL_DIR/reference/operations-and-signals.md"
+if grep -qF "and both end up in the container's log" "$OPS" &&
+   grep -qF "| Docker-managed (the container's log) |" "$OPS" &&
+   grep -qF "| The container's log (\`docker logs <container>\`) |" "$OPS"; then
+  pass "operations-and-signals.md names the container's log for Apache's two files and for docker logs"
+else
+  fail "operations-and-signals.md names the container's log for Apache's two files and for docker logs"
+fi
 
 echo
 if [ "$FAILED" -eq 0 ]; then echo "All gibbon channel-text checks passed."; else exit 1; fi

@@ -86,7 +86,7 @@ Run it only with the ack from step 2, which covered the drop-and-replace.
 ### 5. What the next container start does
 
 The restore changed files and rows, not code, so nothing needs a restart. When the `gibbon` container next starts, `entrypoint.sh` will:
-- Find `config.php` present → skip install.
+- Find the site installed (`config.php` is there and the database has people) → no install.
 - Find `clouve/installed/<version>` → skip upgrade.
 - Wipe `uploads/cache/`.
 - Run `update-config.sh` → re-sync `$DB_*` into `config.php` and `$GIBBON_URL` into `gibbonSetting.absoluteURL`.

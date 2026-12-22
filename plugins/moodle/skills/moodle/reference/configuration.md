@@ -2,7 +2,7 @@
 
 `<dirroot>/config.php` is the only file the operator edits routinely. It is **outside the webroot** and `chmod 0640 root:www-data` (web reads, only deploy user writes). The reference template is [config-dist.php](https://github.com/moodle/moodle/blob/v5.3.0/config-dist.php) — copy it to `config.php` and edit; do not edit the dist file in place.
 
-`config.php` is plain PHP, so you can call `getenv()` and conditionals to drive it from environment variables. The Clouve image follows that pattern — see [apps/moodle/image/installer/](../../../../apps/moodle/image/) for how the entrypoint generates `config.php` from `MOODLE_*` env vars on first boot.
+`config.php` is plain PHP, so you can call `getenv()` and conditionals to drive it from environment variables. The Clouve image follows that pattern — see `apps/moodle/image/installer/` (in Clouve's magneto repo) for how the entrypoint generates `config.php` from `MOODLE_*` env vars on first boot.
 
 ## Minimum viable config.php
 

@@ -8,6 +8,7 @@ The filter limits the browser and nothing else. Odoo's cron thread runs the sche
 
 ## Preconditions
 
+- [ ] `bash /clouve/skills/odoo/plugin/skills/odoo/scripts/verify-health.sh` says that Odoo answers. While Odoo is stopped or being set up, a stand-in answers `/web/health` with 200, and an `odoo` command could make a new, empty database: tell the user what the script says and stop ([When a stand-in answers](../reference/stack-and-runtime.md#when-a-stand-in-answers)).
 - [ ] You have a backup ZIP (produced by `odoo db dump` or `scripts/backup.sh`) — not a raw `pg_dump` `.dump` file (the `db load` command only accepts ZIP format).
 - [ ] You know the target database name (`<target-db>`). For a recovery restore, this is typically the existing database name. For a clone, this is a new staging name.
 - [ ] If restoring over an existing database, you have confirmed intent — the `-f` flag will permanently destroy the target database and its filestore.

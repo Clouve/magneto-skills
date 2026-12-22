@@ -2,7 +2,7 @@
 name: gibbon
 description: Safely operate a Gibbon (gibbonedu) school-management install shipped by the Clouve Gibbon app — upgrades, module installs, backups, restores, academic-year rollover, adding people (staff, students, parents), hardening, and diagnosing 500s. Use when the user is running this app, mentions "Gibbon", wants to add a student, teacher or parent to the school, or asks about `config.php`, `gibbonSetting`, `gibbonSchoolYear`, or any `gibbon*` table. Do not use for generic PHP/MySQL/Apache questions that are not tied to a Gibbon instance.
 type: devops
-version: 0.1.8
+version: 0.1.11
 authoredAgainst: gibbon v30.0.01
 ---
 
@@ -38,6 +38,7 @@ Use this skill when the user is working with the Clouve Gibbon app, when they me
 ## Environment you are running in
 
 - You are inside the Magneto Agent container in the app's pod.
+- While Gibbon is stopped for Clouve support, or its first install runs, a stand-in answers instead of Gibbon, with the header `X-Clouve-Standin: gibbon`. [scripts/verify-health.sh](scripts/verify-health.sh) says which it is: tell the user, and change nothing until Gibbon itself answers ([how to tell them apart](reference/operations-and-signals.md#when-a-stand-in-answers)).
 - Gibbon is reachable at the pod-internal hostname `gibbon` on port 80. The Gibbon MySQL is at `gibbon-mysql:3306`. Both are rendered into env vars injected by the app — use `${GIBBON_HOST}` / `${GIBBON_DB_HOST}` rather than hard-coding names.
 - Passwords aren't in your environment on current agents. Commands here fetch one with `${NAME:-$(clv-secret NAME)}`, which also works on older agents. `clv-secret --list` shows the names. Never run `clv-secret NAME` on its own or print a value.
 - You **do** have an interactive shell in both side containers via SSH as the `clouve-ops` operator account (passwordless sudo). The credential is the per-pod password, `CLOUVE_OPS_PASSWORD`; connect with `SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${GIBBON_HOST}` (or `@${GIBBON_DB_HOST}`). Every `ssh` and `scp` in this skill passes those two `-o` options, which take the key the container shows and save nothing: pass them on any command you write, since an older agent without them fails silently (sshpass exits 6). See [reference/shell-access.md](reference/shell-access.md) for when to use SSH vs. the TCP `mysql`/`curl` channels and the safety gates that apply over the SSH hop.

@@ -7,10 +7,22 @@
 # Usage: restore.sh <target-db> <backup.zip-on-odoo-host> [--prod]
 set -euo pipefail
 
+usage="Usage: restore.sh <target-db> <backup.zip-on-odoo-host> [--prod]"
+if [ "$#" -eq 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+  echo "${usage}"
+  exit 0
+fi
+# A third word other than --prod is refused, not dropped: the load would run in a way nobody asked for.
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || [ -z "$1" ] || [ -z "$2" ] || [[ "$1" = -* || "$2" = -* ]] \
+    || { [ "$#" -eq 3 ] && [ "$3" != --prod ]; }; then
+  echo "[odoo/restore] wrong arguments; nothing was loaded. ${usage}" >&2
+  exit 64
+fi
+
 : "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
-DB="${1:?usage: restore.sh <target-db> <backup.zip> [--prod]}"
-ZIP="${2:?usage: restore.sh <target-db> <backup.zip> [--prod]}"
+DB="$1"
+ZIP="$2"
 ALLOW_PROD="${3:-}"
 : "${ODOO_HOST:?ODOO_HOST not set}" "${CLOUVE_OPS_PASSWORD:?CLOUVE_OPS_PASSWORD not set}"
 

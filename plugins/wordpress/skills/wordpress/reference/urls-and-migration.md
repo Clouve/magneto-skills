@@ -97,12 +97,13 @@ The official `wordpress` Docker image's generated `wp-config.php` has shipped an
 **[HTTP]** differential probe from the agent (set `WORDPRESS_HOST` to the WordPress sibling's hostname, which you discover via `compgen -e | grep -iE 'wordpress|mysql|maria|host'`; the passwords' names are in `clv-secret --list | grep -iE 'wordpress|mysql|maria|host'`):
 
 ```bash
-curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location)'
-curl -sI -H 'X-Forwarded-Proto: https' "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location)'
+curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location|X-Clouve-Standin)'
+curl -sI -H 'X-Forwarded-Proto: https' "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location|X-Clouve-Standin)'
 ```
 
 | Without header | With header | Reading |
 |---|---|---|
+| `X-Clouve-Standin: wordpress` | `X-Clouve-Standin: wordpress` | A stand-in answers, not WordPress, so this says nothing about the shim: see [When a stand-in answers](troubleshooting.md#when-a-stand-in-answers) |
 | 301 → same https URL | 200 (or expected page) | Shim works; WordPress is fine — the question is whether the ingress sends the header (platform side; surface it) |
 | 301 → same https URL | 301 → same https URL | Shim absent or overridden; needs a `wp-config.php` fix (file channel — route to support) |
 | 200 | 200 | No scheme loop here; look elsewhere |

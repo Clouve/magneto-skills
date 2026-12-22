@@ -61,14 +61,17 @@
 #                print the person's roles or groups before and after (roles_before, roles_after,
 #                groups_before, groups_after).
 #
-# The deployment's main admin (SUITECRM_ADMIN_USER) can't be deactivated or lose its admin rights here.
+# The deployment's main admin (SUITECRM_ADMIN_USER) can't be deactivated or lose its admin rights here. In the
+# Customer Kit, the link's user (limesurvey-link) and its role "LimeSurvey link" aren't changed here at all, and
+# no new user gets that login: SuiteCRM's start sets them up at every start. This script refuses the login before
+# it asks for a yes; remote/users.php refuses it too, and also knows the user by its id.
 #
 # Env vars read: SUITECRM_ADMIN_USER (the main admin's login), SUITECRM_HOST (through run-in-suitecrm.sh).
 #
 # Exit codes: 0 done; 64 usage, or a yes flag is missing (nothing was changed); 65 bad input; 2 refused (the
-# main admin, an account that signs in elsewhere, no email set up) or SuiteCRM did not keep the change; 3 no
-# such user, role, group or action; 4 it exists already; 8 invited but the email was not sent; 70, 75, 255
-# from run-in-suitecrm.sh.
+# main admin, the Customer Kit's link, an account that signs in elsewhere, no email set up) or SuiteCRM did not
+# keep the change; 3 no such user, role, group or action; 4 it exists already; 8 invited but the email was not
+# sent; 70, 75, 255 from run-in-suitecrm.sh.
 
 set -uo pipefail
 
@@ -121,8 +124,23 @@ main="${SUITECRM_ADMIN_USER:--}"
 
 admin_refusal="It gives the account full control of SuiteCRM: every record whatever its roles, exports, other users' accounts and Module Loader, which runs code on the server."
 
+# kit_link_refusal LOGIN: why the Customer Kit's link user is not made or changed here (remote/users.php says the same)
+kit_link_refusal() {
+    printf '"%s" %s' "$1" "is the Customer Kit's link to LimeSurvey. SuiteCRM sets it up at every start, so it isn't made or changed here. To check it, follow playbooks/customer-kit-limesurvey-link.md. Nothing was changed."
+}
+
 action="${1:-}"
 [ "$#" -gt 0 ] && shift
+# The link's user is refused at once, also without a yes flag, so that nobody is asked for a yes that would be refused.
+case "${action}" in
+    deactivate | activate | set-admin | role-assign | role-unassign | group-add | group-remove | invite)
+        first_arg="${1:-}"
+        if [ "${first_arg,,}" = limesurvey-link ]; then
+            msg "$(kit_link_refusal "${first_arg}")"
+            exit 2
+        fi
+        ;;
+esac
 case "${action}" in
     -h | --help) usage; exit 0 ;;
     '') usage_error "no action given" ;;
@@ -132,6 +150,10 @@ case "${action}" in
         ;;
     show | activate | role-show | role-create | group-create)
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error "${action} takes one name"
+        # A new role or group named "--help" is a mistyped option. SuiteCRM trims the name, so spaces before it count too.
+        if [[ "${action}" = *-create && "$1" =~ ^[[:space:]]*- ]]; then
+            usage_error "${action} takes a name that doesn't start with \"-\"; nothing was made"
+        fi
         exec "${run[@]}" "${action}" "$1"
         ;;
     deactivate)

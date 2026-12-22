@@ -1,6 +1,6 @@
 # Stack & Runtime
 
-Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemRequirements` array) and `composer.json`. The Clouve image ([apps/gibbon/image/Dockerfile](../../image/Dockerfile)) pins concrete versions that satisfy them.
+Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemRequirements` array) and `composer.json`. The Clouve image (`apps/gibbon/image/Dockerfile` in Clouve's magneto repo) pins concrete versions that satisfy them.
 
 ## PHP
 
@@ -23,7 +23,7 @@ Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemReq
 
 | Item | Required | Shipped |
 |---|---|---|
-| MySQL | `>= 8.0` | MySQL 8.0 ([apps/gibbon/image/mysql/Dockerfile](../../image/mysql/Dockerfile)) |
+| MySQL | `>= 8.0` | MySQL 8.0 (`apps/gibbon/image/mysql/Dockerfile` in Clouve's magneto repo) |
 | Collation | InnoDB + `utf8mb3` | `utf8mb3` (v30.0.01 fixed a collation bug for MariaDB hosts — MariaDB installs are unsupported in this app) |
 
 **Character set trap:** Gibbon's schema (`gibbon.sql`) declares `CHARSET=utf8mb3`. MariaDB treats `utf8` as an alias differently than MySQL 8 does, which is why v30.0.01 explicitly notes "fixed default collation in gibbon.sql causing installation issues for MariaDB systems." The Clouve Gibbon app ships MySQL 8, not MariaDB — do not help a tenant swap the DB image for MariaDB without warning about this.
@@ -59,7 +59,8 @@ Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemReq
 │   └── <tenant files>               ← user-uploaded content
 ├── customAssets/                    ← optional: theme overrides, custom logos
 ├── themes/<ThemeName>/
-├── clouve/installed/                ← Clouve-side install sentinel (versions)
+├── clouve/installed/                ← Clouve-side version markers
+├── .clouve-state/                   ← the install gate's record (root's, from 5.0.3)
 └── var/log/                         ← Gibbon's own log dir (distinct from /var/log)
 
 /clouve/                             ← image-layer scratch (NOT a volume — reset on each pod start)
@@ -86,7 +87,7 @@ Don't edit files in `vendor/` in place. At each start the image puts its own lib
 
 ## Container env surface
 
-The installer and runtime read these env vars. Declared in [apps/gibbon/clv-docker-compose.yml](../../clv-docker-compose.yml):
+The installer and runtime read these env vars. Declared in `apps/gibbon/clv-docker-compose.yml` (in Clouve's magneto repo):
 
 | Var | Purpose | Set by |
 |---|---|---|

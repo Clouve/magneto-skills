@@ -109,11 +109,11 @@ Leaving the scheduler held is a fair choice. Say what does not run until they de
 /clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/records.sh list Accounts --search '<text>'
 ```
 
-- verify-health.sh: `restore` says no restore is under way, and `web`, `database` and `version` are OK. `scheduler` warns that it is held until step 5 has released it, so the report ends with `Overall: AMBER`.
+- verify-health.sh: `restore` says no restore is under way, and `web`, `database` and `version` are OK. `scheduler` warns that it is held until step 5 has released it, so the report ends with `Overall: AMBER`. After the release, `scheduler` is OK because the release waits for the first pass. If the release's last line starts with "Still waiting", run the `scheduler.sh wait-pass` command it gives until it says when the pass ran. Until a job has run, `scheduler` warns, and `scheduler.sh status` shows when one last ran.
 - repair.sh without options is a dry run. `"database_in_sync": true` means the database and the files match. When it lists SQL they don't: show it to the user and follow the second part of [install-a-module](install-a-module.md).
 - Ask the user for a record that should be there again, and one that was added after the backup and should be gone. Look both up.
 
-In the Customer Kit, check the LimeSurvey link afterwards ([customer-kit-limesurvey-link](customer-kit-limesurvey-link.md)): the restore also put the main admin's password and SuiteCRM's API clients back to the backup's state.
+In the Customer Kit, check the LimeSurvey link afterwards ([customer-kit-limesurvey-link](customer-kit-limesurvey-link.md), steps 2 and 3): the restore also put the link's user, its role, the API clients and the logic hooks back to the backup's state. When a check is off, a restart of SuiteCRM's container sets the link up again, and that is Clouve support's step.
 
 An import that the skill made after the backup can no longer be undone, and its records are gone with the restore anyway.
 
@@ -130,7 +130,7 @@ The signs: `--status` shows `finished, exit 4` or `stopped without an exit code`
 
 No fresh backup is asked for this time, and none can be taken: backup.sh refuses while the marker is there. A backup of a half-restored SuiteCRM would be worth nothing, and the backup from step 3 already is the way back. The scheduler was held before the first table was dropped, and it stays held.
 
-When the container restarted in the middle, it does not start SuiteCRM on a half-restored site. It keeps a page up that says "SuiteCRM is being restored", and waits for the marker to go. upgrade-state.sh then says `Start-up: the container is waiting: a restore was cut off (run the restore again)`, and PID 1 is not Apache. Under that line it shows the image's own reason and the time the wait began, from the note the image leaves for you in `tmp/clouve-backup/needs-attention`. verify-health.sh shows the same. A container that restarted has no jobs, so `--status` knows no job any more. The steps are the same: run the restore again with the command of step 4. restore.sh runs in that state, and when it is complete the container finishes its start by itself. Wait a minute, then check the result.
+When the container restarted in the middle, it does not start SuiteCRM on a half-restored site. It keeps a page up that says "SuiteCRM is being restored", and waits for the marker to go. upgrade-state.sh then says `Start-up: the container is waiting: a restore was cut off (run the restore again)`, and Apache isn't serving. Under that line it shows the image's own reason and the time the wait began, from the note the image leaves for you in `tmp/clouve-backup/needs-attention`. verify-health.sh shows the same. A container that restarted has no jobs, so `--status` knows no job any more. The steps are the same: run the restore again with the command of step 4. restore.sh runs in that state, and when it is complete the container finishes its start by itself. Wait a minute, then check the result.
 
 When the second run fails at the same step, stop, and write up a support request for Clouve with what the job's log printed ([diagnose-problems](diagnose-problems.md), step 6). The heading in Clouve's staff runbook is "The page says "SuiteCRM is being restored"".
 

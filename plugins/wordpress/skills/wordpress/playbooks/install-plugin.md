@@ -23,7 +23,7 @@ Before anything is installed:
 
 1. **Prefer the canonical registry.** [wordpress.org/plugins](https://wordpress.org/plugins/) listings have passed baseline review, publish an active-install count, a "tested up to" version, and a last-updated date. A plugin not updated in 2+ years, or with no "tested up to" near the running core version, is a risk even if popular.
 2. **Reject unvetted zips.** A zip from a random link, a nulled/"premium-for-free" site, or an unknown GitHub fork is untrusted by default. Nulled plugins are a classic backdoor vector — refuse them and say why.
-3. **Match it to the site.** Confirm the plugin's minimum PHP/WordPress version is satisfied by the running core (fingerprint it over **[HTTP]**: `curl -s "http://${WORDPRESS_HOST}/" | grep -i '<meta name="generator"'`). Installing a plugin that requires a newer core than the image ships will fatal on activation.
+3. **Match it to the site.** Confirm the plugin's minimum PHP/WordPress version is satisfied by the running core (fingerprint it over **[HTTP]**: `curl -s "http://${WORDPRESS_HOST}/" | grep -i '<meta name="generator"'`). No generator line can also mean a stand-in answers instead of WordPress (its answers carry the header `X-Clouve-Standin: wordpress`): then install nothing, and follow [When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers). Installing a plugin that requires a newer core than the image ships will fatal on activation.
 4. **If the user insists on a third-party source**, surface the risk explicitly and get an unambiguous ack that they accept it. You cannot statically audit the PHP without a shell to unpack it — say so; don't imply a review you didn't do.
 
 If vetting raises a concern, name it and ask the user to pick a different plugin.
@@ -45,7 +45,7 @@ MYSQL_PWD="${WORDPRESS_DB_PASSWORD:-$(clv-secret WORDPRESS_DB_PASSWORD)}" mysql 
   "SELECT option_value FROM wp_options WHERE option_name='active_plugins';"
 ```
 
-Save that serialized value verbatim (this is also the recorded-state the WSOD gate wants). Confirm the site is healthy first: `curl -sI "http://${WORDPRESS_HOST}/"` → 200.
+Save that serialized value verbatim (this is also the recorded-state the WSOD gate wants). Confirm the site is healthy first: `curl -sI "http://${WORDPRESS_HOST}/"` → 200 with no `X-Clouve-Standin` header. With that header, a stand-in answers, not WordPress: install nothing ([When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers)).
 
 ### A2. Guide the install
 
@@ -65,9 +65,10 @@ MYSQL_PWD="${WORDPRESS_DB_PASSWORD:-$(clv-secret WORDPRESS_DB_PASSWORD)}" mysql 
   -u "${WORDPRESS_DB_USER}" "${WORDPRESS_DB_NAME}" -N -e \
   "SELECT option_value FROM wp_options WHERE option_name='active_plugins';"
 
-# 2. The site still returns 200 (a fatal-on-activation plugin white-screens it):
-curl -sI "http://${WORDPRESS_HOST}/" | head -1
-curl -sI "http://${WORDPRESS_HOST}/wp-login.php" | head -1
+# 2. The site still returns 200 (a fatal-on-activation plugin white-screens it). X-Clouve-Standin: wordpress
+#    in an answer means a stand-in answers, not WordPress: the start stopped for Clouve support; stop there.
+curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|X-Clouve-Standin)'
+curl -sI "http://${WORDPRESS_HOST}/wp-login.php" | grep -iE '^(HTTP|X-Clouve-Standin)'
 ```
 
 Also confirm, over the user's browser or HTTP, that the plugin's own settings page loads and that the expected new option rows exist (many plugins write `<slug>_*` options on activation — a quick `SELECT option_name FROM wp_options WHERE option_name LIKE '<slug>%';` shows them). If the homepage or `/wp-admin` now 500s, you're in [diagnose-500.md](diagnose-500.md) — go there and roll back.

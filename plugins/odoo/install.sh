@@ -31,6 +31,16 @@
 
 set -u
 
+# The plugin-stager runs this hook with no arguments.
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        echo "Usage: install.sh    (no arguments) Installs the packages that the odoo skill's scripts need."
+        exit 0
+        ;;
+    *) echo "[odoo/install] this hook takes no arguments; nothing was installed" >&2; exit 64 ;;
+esac
+
 REQUIRED_PACKAGES=(postgresql-client openssh-client sshpass)
 
 missing=()

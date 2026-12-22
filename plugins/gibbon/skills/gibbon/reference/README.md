@@ -3,7 +3,7 @@
 Sourced from:
 - [GibbonEdu/core](https://github.com/GibbonEdu/core) at tag `v30.0.01` (shallow-cloned during research; not vendored).
 - [docs.gibbonedu.org](https://docs.gibbonedu.org) — admin, install, upgrade, developer sections.
-- Clouve's own `apps/gibbon` image layer at [Clouve/magneto/apps/gibbon](https://github.com/Clouve/magneto/tree/main/apps/gibbon).
+- Clouve's own `apps/gibbon` image layer at [Clouve/magneto/apps/gibbon](https://github.com/Clouve/magneto/tree/develop/apps/gibbon).
 
 Everything in this `reference/` folder is research — the operational rules the [SKILL.md](../SKILL.md) leans on. Each file is scoped narrowly so Claude Code loads only what a given task needs.
 

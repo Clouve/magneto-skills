@@ -13,9 +13,6 @@
 # JSON's note says the same. (repair.sh and console.sh cache:clear empty that cache, and with it the
 # counters of every login at once. That is a side effect, not a way to unlock one person.)
 #
-# In the Customer Kit, LimeSurvey signs in to SuiteCRM as this account with this same password, so this is
-# also the fix when someone changed the admin's password and survey responses stopped arriving.
-#
 # Usage: restore-admin-password.sh --yes-reset
 #
 # Without --yes-reset it changes nothing and says what it would do. The password travels from the agent's

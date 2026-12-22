@@ -109,9 +109,11 @@ Same problem as Path 1 step 3, with one difference worth saying plainly: **the v
 MYSQL_PWD="${WORDPRESS_DB_PASSWORD:-$(clv-secret WORDPRESS_DB_PASSWORD)}" mysql -h "$WORDPRESS_DB_HOST" -u "$WORDPRESS_DB_USER" "$WORDPRESS_DB_NAME" \
   -e "SELECT option_name, option_value FROM wp_options WHERE option_name IN ('siteurl','home');"
 
-# [HTTP] no redirect loop at the container (WORDPRESS_HOST = the wordpress sibling's hostname — discover it):
-curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location)'
-curl -sI -H 'X-Forwarded-Proto: https' "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location)'
+# [HTTP] no redirect loop at the container (WORDPRESS_HOST = the wordpress sibling's hostname — discover it).
+# X-Clouve-Standin: wordpress in an answer ⇒ a stand-in answers, not WordPress: stop, and see
+# reference/troubleshooting.md § When a stand-in answers.
+curl -sI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location|X-Clouve-Standin)'
+curl -sI -H 'X-Forwarded-Proto: https' "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|Location|X-Clouve-Standin)'
 # expected: with the header, 200 (or one redirect to the NEW url); a repeated Location to the
 # same https URL without the header is the TLS-termination scheme loop — see
 # reference/urls-and-migration.md § redirect loops.

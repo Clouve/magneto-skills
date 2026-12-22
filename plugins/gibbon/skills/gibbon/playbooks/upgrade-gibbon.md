@@ -44,7 +44,7 @@ This step is outside Magneto Agent — the tenant clicks "Update" in the Clouve 
 
 > Trigger the app update from the Clouve marketplace. The `gibbon` container will be recreated with the new code; your data volumes (`gibbondata`, `dbdata`) are preserved.
 
-Wait for the container to come back up. Confirm `curl -sI http://gibbon/index.php` returns 200.
+Wait for the container to come back up. Confirm that `curl -sI http://gibbon/index.php` returns 200 with no `X-Clouve-Standin` header, or run `bash "$SKILL_DIR/scripts/verify-health.sh"`. With that header, a stand-in answers instead of Gibbon because this start stopped for Clouve support: don't go on to step 4, and follow [When a stand-in answers](../reference/operations-and-signals.md#when-a-stand-in-answers).
 
 ### 4. Force-run the schema migration
 

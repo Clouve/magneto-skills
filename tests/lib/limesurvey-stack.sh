@@ -12,14 +12,19 @@
 #   <prefix>smtp     a mail sink (limesurvey-standin/smtp-sink.php) that keeps what it is sent
 #
 # Settings, all optional:
-#   LS_TEST_PREFIX      the prefix of every container, network, volume and image this makes (default lss-test-)
+#   LS_TEST_PREFIX      the prefix of every container, network and volume this makes. The default, lss-test-<PID>-,
+#                       holds the PID of the test that sources this file, so two runs at once never share a name, and
+#                       a run's ls_stack_down removes only its own (D503-149). A run killed with SIGKILL leaves its
+#                       names: LS_TEST_PREFIX=lss-test-<its PID>- and ls_stack_down remove them.
+#   LS_TEST_IMAGE_PREFIX the prefix of the images this builds: by default LS_TEST_PREFIX when the caller gives one,
+#                       else lss-test-, whose images are built once and shared by every run that gives no prefix.
 #   LS_TEST_ZIP         the path of limesurvey7.10.0+261109.zip. Without it the zip is downloaded once to
 #                       skill-tests/ under devenv/.local/cache (CLOUVE_LOCAL/cache when that is set; else the usual
 #                       per-user cache folder, in clouve-skill-tests/) and checked against its SHA-256.
 #   LS_TEST_APP_IMAGE   run this app image instead of the stand-in (the real Clouve image, built from magneto)
 #   LS_TEST_DB_IMAGE    run this database image instead of the stand-in
 #   LS_TEST_AGENT_IMAGE run this agent stand-in image (built from limesurvey-standin/agent.Dockerfile when it is
-#                       missing) instead of <prefix>agent:1, so that runs with different prefixes can share one
+#                       missing) instead of <image prefix>agent:1
 #   LS_TEST_APP_ENV     more settings for the app container, as NAME=value pairs separated by spaces (the real
 #                       image's ENABLE_SUITECRM_INTEGRATION and SUITECRM_* settings, for a look at the Customer Kit)
 #   LS_TEST_KEEP=1      leave the containers up when the test ends, to look around
@@ -45,7 +50,10 @@
 #   ls_security_values N       prints the values of app N's security.php (the encryption keys), one per line, for
 #                              a test to look for in what the scripts print. Never print what this returns.
 
-LS_TEST_PREFIX="${LS_TEST_PREFIX:-lss-test-}"
+# A prefix the caller gives names that run's images too, as it always did; the default's images are shared.
+[ -z "${LS_TEST_PREFIX:-}" ] || LS_TEST_IMAGE_PREFIX="${LS_TEST_IMAGE_PREFIX:-${LS_TEST_PREFIX}}"
+LS_TEST_PREFIX="${LS_TEST_PREFIX:-lss-test-$$-}"
+LS_TEST_IMAGE_PREFIX="${LS_TEST_IMAGE_PREFIX:-lss-test-}"
 LS_TEST_VERSION=7.10.0
 LS_TEST_BUILD=261109
 LS_TEST_SHA256=05b72d1d424a7a6b8ac5ae86f240e14aabe121c3c4e83295d4e64a928786f9db
@@ -53,10 +61,14 @@ LS_TEST_SHA256=05b72d1d424a7a6b8ac5ae86f240e14aabe121c3c4e83295d4e64a928786f9db
 ls_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ls_repo_root="$(cd "${ls_lib_dir}/../.." && pwd)"
 ls_standin="${ls_lib_dir}/limesurvey-standin"
+# apache_ready CONTAINER: when Apache serves, PID 1 up to 5.0.2 or tini's apache2 child from 5.0.3 (the same file as
+# magneto's tests/lib/apache-ready.sh, and the rule of the suitecrm skill's guard.sh)
+# shellcheck source=apache-ready.sh
+. "${ls_lib_dir}/apache-ready.sh"
 
-ls_app_image="${LS_TEST_APP_IMAGE:-${LS_TEST_PREFIX}ls:${LS_TEST_VERSION}}"
-ls_db_image="${LS_TEST_DB_IMAGE:-${LS_TEST_PREFIX}db:11.8}"
-ls_agent_image="${LS_TEST_AGENT_IMAGE:-${LS_TEST_PREFIX}agent:1}"
+ls_app_image="${LS_TEST_APP_IMAGE:-${LS_TEST_IMAGE_PREFIX}ls:${LS_TEST_VERSION}}"
+ls_db_image="${LS_TEST_DB_IMAGE:-${LS_TEST_IMAGE_PREFIX}db:11.8}"
+ls_agent_image="${LS_TEST_AGENT_IMAGE:-${LS_TEST_IMAGE_PREFIX}agent:1}"
 ls_net="${LS_TEST_PREFIX}net"
 
 # Made-up passwords. The tests look for each of them in process lists, logs and output.
@@ -143,7 +155,7 @@ ls_wait() {
 ls_agent_up() {
     local n="$1" app db agent
     app="$(ls_app "${n}")" db="$(ls_db "${n}")" agent="$(ls_agent "${n}")"
-    docker run -d --init --name "${agent}" --hostname "${agent}" --network "${ls_net}" --memory 1g \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --init --name "${agent}" --hostname "${agent}" --network "${ls_net}" --memory 1g \
         -v "${ls_repo_root}/plugins/limesurvey:/clouve/skills/limesurvey/plugin:ro" \
         "${ls_agent_image}" > /dev/null || return 1
     # What the Magneto Agent puts in every login shell: the siblings' settings, never a password.
@@ -181,12 +193,12 @@ ls_stack_up() {
         return 1
     }
     docker network inspect "${ls_net}" > /dev/null 2>&1 || docker network create "${ls_net}" > /dev/null || return 1
-    docker run -d --name "${db}" --hostname "${db}" --network "${ls_net}" --memory 2g \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${db}" --hostname "${db}" --network "${ls_net}" --memory 2g \
         -v "${LS_TEST_PREFIX}dbdata-${n}:/var/lib/mysql" \
         -e MYSQL_DATABASE=limesurvey -e MYSQL_USER=limesurvey -e MYSQL_PASSWORD="${ls_db_pw}" \
         -e MYSQL_ROOT_PASSWORD="${ls_db_root_pw}" -e CLOUVE_OPS_PASSWORD="${ls_ops_pw}" \
         "${ls_db_image}" > /dev/null || return 1
-    docker run -d --name "${app}" --hostname "${app}" --network "${ls_net}" --memory 2g \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${app}" --hostname "${app}" --network "${ls_net}" --memory 2g \
         -v "${LS_TEST_PREFIX}html-${n}:/var/www/html" -v "${LS_TEST_PREFIX}upload-${n}:/var/www/html/upload" \
         -e DB_TYPE=mysql -e DB_HOST="${db}" -e DB_PORT=3306 -e DB_NAME=limesurvey -e DB_USERNAME=limesurvey \
         -e DB_PASSWORD="${ls_db_pw}" -e ADMIN_USER="${ls_admin_user}" -e ADMIN_NAME='Test Admin' \
@@ -225,26 +237,31 @@ helper() {
     docker exec -i -u www-data -w /var/www/html "$(ls_app "$1")" php /opt/lss-test/helper.php
 }
 
-# ls_app_answers CONTAINER: the install is over and LimeSurvey itself answers on 8080: Apache is PID 1 (the real
-# image answers with a stand-in page while it installs), and no install stamp is left. A container that has stopped
-# ends the wait at once.
+# ls_app_answers CONTAINER: the install is over and LimeSurvey itself answers on 8080: Apache serves (apache_ready;
+# the real image answers with a stand-in page while it installs), and no install stamp is left. A container that has
+# stopped ends the wait at once.
 ls_app_answers() {
     [ "$(docker inspect -f '{{.State.Running}}' "$1" 2> /dev/null)" = true ] || { sleep 3; return 1; }
-    docker exec "$1" sh -c '[ "$(cat /proc/1/comm)" = apache2 ] && [ ! -e /var/www/html/clouve/install-in-progress ] && curl -fsS -o /dev/null http://localhost:8080/'
+    apache_ready "$1" && docker exec "$1" sh -c '[ ! -e /var/www/html/clouve/install-in-progress ] && curl -fsS -o /dev/null http://localhost:8080/'
 }
 
 ls_stack_smtp() {
-    docker run -d --name "${ls_smtp}" --hostname "${ls_smtp}" --network "${ls_net}" --memory 512m \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${ls_smtp}" --hostname "${ls_smtp}" --network "${ls_net}" --memory 512m \
         --entrypoint php -v "${ls_standin}/smtp-sink.php:/sink.php:ro" "${ls_app_image}" /sink.php > /dev/null
 }
 
+# ls_re_quote TEXT: TEXT with every character that a regular expression reads as more than itself escaped, so that
+# Docker's name filters match the prefix as it is written (a dot in a given prefix matches only a dot).
+ls_re_quote() { sed 's/[][\\.*^$()+?{}|]/\\&/g' <<< "$1"; }
+
 ls_stack_down() {
-    local names
+    local names p
     [ "${LS_TEST_KEEP:-0}" = 1 ] && return 0
-    names="$(docker ps -aq --filter "name=^${LS_TEST_PREFIX}(app|db|agent)-[0-9]+$" --filter "name=^${ls_smtp}$" --filter "name=^${LS_TEST_PREFIX}install$")"
+    p="$(ls_re_quote "${LS_TEST_PREFIX}")"
+    names="$(docker ps -aq --filter "name=^${p}(app|db|agent)-[0-9]+$" --filter "name=^${p}smtp$" --filter "name=^${p}install$")"
     # shellcheck disable=SC2086  # one id per word
     [ -z "${names}" ] || docker rm -f -v ${names} > /dev/null 2>&1
-    names="$(docker volume ls -q --filter "name=^${LS_TEST_PREFIX}(dbdata|html|upload)-[0-9]+$")"
+    names="$(docker volume ls -q --filter "name=^${p}(dbdata|html|upload)-[0-9]+$")"
     # shellcheck disable=SC2086
     [ -z "${names}" ] || docker volume rm ${names} > /dev/null 2>&1
     docker network rm "${ls_net}" > /dev/null 2>&1 || true

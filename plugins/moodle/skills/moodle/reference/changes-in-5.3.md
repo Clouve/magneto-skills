@@ -92,7 +92,7 @@ The Clouve image runs PHP 8.3 and MySQL 8.4, so it needed no change. The code la
 
 - The scripts this skill uses are where they were, with the same options: `upgrade.php`, `cron.php`, `maintenance.php`, `purge_caches.php`, `install_database.php`, `kill_all_sessions.php`, `cfg.php`, `backup.php`, `restore_backup.php`, `check_database_schema.php`.
 - `scheduled_task.php` takes `-e` for `--execute`, and `--execute` without a task runs every task that is due. In the web UI, "Run now" can run a task in the background.
-- `reset_password.php` still only finds `auth = 'manual'` users, and the Education Kit's user sync is still `public/auth/db/cli/sync_users.php`, setting `create_password` on each user it creates. See [playbooks/rotate-admin-credentials.md](../playbooks/rotate-admin-credentials.md).
+- `reset_password.php` still only finds `auth = 'manual'` users, and the Education Kit's user sync is still `public/auth/db/cli/sync_users.php`, setting `create_password` on each user it creates. Moodle's own form clears it when an admin sets a password there, and that admin sets a synced account's password (SKILL.md, principle 12).
 - New at the root: `bin/moodle`, a Symfony Console command line. Keep using `admin/cli/*.php`, which this skill documents.
 
 ## For plugin code
@@ -103,7 +103,7 @@ When you vet a plugin ([playbooks/install-plugin.md](../playbooks/install-plugin
 - the old `\external_*` classes;
 - `FEATURE_GROUPMEMBERSONLY`.
 
-`hash_internal_user_password()`, `update_internal_user_password()`, `validate_internal_user_password()`, `get_auth_plugin()` and `is_enabled_auth()` now wrap new core classes but are not deprecated. A password set for a user synced from Gibbon still needs `unset_user_preference('create_password', $user)` right after it, as [playbooks/rotate-admin-credentials.md](../playbooks/rotate-admin-credentials.md) says.
+`hash_internal_user_password()`, `update_internal_user_password()`, `validate_internal_user_password()`, `get_auth_plugin()` and `is_enabled_auth()` now wrap new core classes but are not deprecated. Code that sets a password with `update_internal_user_password()` leaves the `create_password` preference in place, so the code has to clear it too, with `unset_user_preference('create_password', $user)`, as Moodle's own form does. A synced account's password is the admin's to set in that form, never the assistant's (SKILL.md, principle 12).
 
 ## Checks that fail on every Clouve site
 
@@ -122,5 +122,5 @@ The first two need a change in the image, so they belong in a Clouve support tic
 Also on both releases:
 
 - `checks.php --type=security` can stop with `Class "curl" not found`: the public-paths check uses Moodle's `curl` class without loading `lib/filelib.php`. Read the Security checks report in the web UI instead.
-- `GET /` answers 303 to `/login/index.php`, because a new Clouve site has `forcelogin` on. Probe `/login/index.php`, which answers 200.
+- `GET /` answers 303 to `/login/index.php`, because a new Clouve site has `forcelogin` on. Probe `/login/index.php`, which answers 200. While the site is stopped for Clouve support, or while its first install runs, a stand-in answers it with 503 and the header `X-Clouve-Standin: moodle`, and `scripts/verify-health.sh` reads that.
 - `cron.php` stays alive for about three minutes after its tasks (`cron_keepalive`), and the image starts one every minute, so `ps` shows several at once and "Moodle Cron Completed Successfully" turns up in `/var/log/moodle-cron.log` minutes late. That is normal: "Scheduled task complete:" lines show the tasks ran.

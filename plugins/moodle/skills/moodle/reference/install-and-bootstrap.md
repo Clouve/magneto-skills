@@ -56,22 +56,13 @@ sudo -u www-data php admin/cli/install_database.php \
     --shortname='ELMS'
 ```
 
-This is what [scripts/install.sh](../scripts/install.sh) wraps. Use the wrapper, not the bare invocation — the wrapper waits for the DB to be reachable, refuses to run if `mdl_config` already has a `version` row, and never echoes the password back into the log.
+On a Clouve deployment you don't run this. The Moodle container's own first start installs the site, after it has waited for the database, and it takes the admin's password from the deployment's settings.
 
 ## Idempotency
 
 The CLI installer is **not** silent-on-already-installed: if `$DB->get_tables()` returns any tables matching the prefix, it bails with `clitablesexist`. That's the right behaviour — running it twice on a populated DB would corrupt data.
 
-The wrapper at [scripts/install.sh](../scripts/install.sh) detects the install sentinel before calling the CLI:
-
-```bash
-if php_query "SELECT value FROM mdl_config WHERE name='version'" | grep -q '[0-9]'; then
-    echo "Moodle already installed (mdl_config.version is set). Nothing to do."
-    exit 0
-fi
-```
-
-This makes the wrapper safe to invoke from a container entrypoint on every restart.
+Clouve's image checks before it calls the CLI. A start installs only on a new site; on an installed one (`config.php` is there and `mdl_config` has `rolesactive` = 1) it goes straight on, so a restart never installs again.
 
 ## What the installer creates
 

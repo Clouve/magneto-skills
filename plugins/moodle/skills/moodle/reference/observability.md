@@ -58,6 +58,8 @@ For a containerized deploy:
 | **Readiness** | "can it serve traffic?" | HTTP GET on `/login/index.php` expecting 200 (login page renders → DB up, MUC up, sessions up). |
 | **Deep health** | scheduled check | `admin/cli/checks.php --type=status` invoked on a schedule, results posted to monitoring. |
 
+On a Clouve deployment, while the site is stopped for Clouve support or its first install runs, a stand-in answers on port 80 with the header `X-Clouve-Standin: moodle`. It answers `/` with 200, so a TCP probe or a probe of `/` passes, and it answers `/login/index.php` with 503. Read that header before the status; `scripts/verify-health.sh` does.
+
 Avoid using `/` as a readiness check — Moodle's homepage may redirect, may be customized, may require login. The login page is more stable.
 
 A common pattern: a `_health.php` file dropped at `<dirroot>/public/`:

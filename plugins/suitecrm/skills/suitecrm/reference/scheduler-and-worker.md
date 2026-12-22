@@ -96,7 +96,7 @@ Gate. Show the user what the release would start, with the numbers, and say that
 /clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/scheduler.sh release --yes-release
 ```
 
-- The second form removes the hold file and has the image switch its scheduler setting on. It prints a line that starts with `Released:` and then the queue again, under "What starts now". Every active job runs from the next minute on.
+- The second form removes the hold file and has the image switch its scheduler setting on. It prints a line that starts with `Released:` and then the queue again, under "What starts now". Every active job runs from the next minute on. It then waits up to 75 seconds for the scheduler's first pass and says when it ran. After a restore or on a busy machine the pass can take longer. Then the last line starts with "Still waiting" and gives `scheduler.sh wait-pass '<last run>'`, which waits up to 75 seconds more and answers the same way. No form of the command waits longer, so each one ends well inside the 2 minutes the AI Assistant's Bash tool gives a command. verify-health.sh warns about the scheduler until a job has run.
 - The skill can't put a hold back, and mail that has gone out stays out.
 - On a scheduler that was not held it prints "The scheduler was not held. Nothing was changed." and ends with 0.
 - It ends with 2, and releases nothing, when the state folder is not root's, when the image's setting can't be read or switched on, and when only a moved-aside folder or staff's pause keeps the jobs from running. It releases nothing either when the queue can't be read.

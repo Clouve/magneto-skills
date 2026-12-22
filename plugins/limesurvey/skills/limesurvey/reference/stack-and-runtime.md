@@ -41,7 +41,7 @@ Before Apache starts, the image's entrypoint:
 4. writes the database settings and `publicurl` into `config.php` from the deployment's settings;
 5. keeps `localhost` and the public address's host in `allowed_hosts.php`;
 6. in the Customer Kit, writes the SuiteCRM plugin's connection settings ([customer-kit.md](customer-kit.md));
-7. starts Apache as PID 1.
+7. starts Apache, which takes its place: PID 1, or the child of tini when tini is PID 1.
 
 Until Apache starts, a stand-in answers on port 8080: `GET /` gets a short page with status 200 ("LimeSurvey is starting. This site is being set up or upgraded."), and every other address gets 503. The skill's scripts refuse with exit 75 during that time. The page shows in three situations, and the reports tell them apart:
 
@@ -55,12 +55,12 @@ Until Apache starts, a stand-in answers on port 8080: `GET /` gets a short page 
 - `allowed_hosts.php`: the image's two entries come back at every start. Extra entries stay.
 - LimeSurvey's version: the image's. The in-app updater (ComfortUpdate) is off in `version.php`.
 - `clouve/`: only through the scripts.
-- Apache: PID 1. Never stop or restart it: the container ends with it, and a restart signals every process in the container.
+- Apache: the container's main process (PID 1, or the child of tini when tini is PID 1). Never stop or restart it: the container ends with it, and a restart signals every process in the container.
 - CPU, memory and disk: the customer's plan.
 
 ## Logs and debug
 
-- Apache's access and error logs go to the container's stdout, which you can't read. Clouve's staff can.
+- Apache's access and error logs go to the container's log, which you can't read. Clouve's staff can.
 - With `debug` at 0 in `config.php` (the default), LimeSurvey switches error reporting off: a broken page shows "Internal Server Error" and nothing is logged anywhere.
 - LimeSurvey's console always prints the full error and stack trace, to you only. That is the way to see an error ([playbooks/diagnose-problems.md](../playbooks/diagnose-problems.md)).
 - `debug` at 1 or 2 shows error details, with file paths and queries, to every visitor, and switches caches off. Leave it at 0.

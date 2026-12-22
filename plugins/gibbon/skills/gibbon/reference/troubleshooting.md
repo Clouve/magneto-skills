@@ -34,7 +34,7 @@ The image already writes `php_value max_input_vars 8000` there — the user can 
 
 **Symptoms.** After a container restart, `config.php` has `$databasePassword = '';` or a mangled value. Gibbon shows the DB-connection error page.
 
-**First check.** Look at `$DB_PASSWORD`. Does it contain `/` or `&`? The image's `update-config.sh` escapes these before the sed, but earlier versions had a bug there. Double-check with the current script at [apps/gibbon/image/installer/update-config.sh](../../image/installer/update-config.sh).
+**First check.** Look at `$DB_PASSWORD`. Does it contain `/` or `&`? The image's `update-config.sh` escapes these before the sed, but earlier versions had a bug there. Double-check with the current script at `apps/gibbon/image/installer/update-config.sh` (in Clouve's magneto repo).
 
 **Fix.** Restore `config.php` from the backup to get Gibbon back ([playbooks/rollback-from-backup.md](../playbooks/rollback-from-backup.md)). The password comes from the deployment's settings. If it has a `'` or a `\` in it, it needs a new one of letters and digits: if your organization's admins see Database password on the deployment's Settings tab, one of them can press Rotate database password there (Rotate database passwords, in a kit) (it makes one of letters and digits). Otherwise Clouve support can do it for you.
 
@@ -61,22 +61,21 @@ Compare to the `$version` in `/var/www/html/version.php`. If file > DB, a migrat
 
 **Fix.** Depends on the cause. Mailer is 90% of these.
 
-## 7. Partial install — Gibbon shows installer page
+## 7. Gibbon's `config.php` is gone, or pages go to the installer
 
-**Symptoms.** Browser lands on `/installer/install.php` even though the app has been running for days.
+**Symptoms.** Pages redirect to `/installer/install.php`, or a page titled "Gibbon needs Clouve support" answers.
 
-**First check.** `ls -la /var/www/html/config.php` — is it present, and non-empty? Any of the following breaks the install sentinel:
-- `config.php` missing (never got written, or got deleted).
-- `config.php` present but empty / zero bytes.
-- `config.php` syntactically broken PHP (e.g. garbled by a bad sed).
+**First check.** Run `scripts/verify-health.sh`. If a stand-in answers, follow [When a stand-in answers](operations-and-signals.md#when-a-stand-in-answers). Otherwise look at the file over the clouve-ops channel: `sudo ls -la /var/www/html/config.php`. Gibbon sends every page to its installer when the file is missing or empty.
 
-**Fix.** If you have a backup of a valid `config.php`, restore it. If not: this is a fresh-install scenario — confirm with the user that there is no data to recover, then let the installer run again. **Do not let a tenant proceed past the installer without confirming the DB is empty** — running the installer over a populated DB will duplicate rows and corrupt state.
+**What the image does.** From 5.0.3 Apache answers `/installer` with `403`, so nobody can run the web installer. A start that finds `config.php` gone on a site that was installed stops for Clouve support and never installs again. A first install that was cut off is done again from the beginning by the next start.
+
+**Fix.** With the user's ack, put back the newest `config.php` you have a backup of. With no backup, tell the user that Clouve support can write it again from the deployment's settings, and that the school's data in the database stays. Never run the installer, not by hand and not on an older image where the page still opens: over a database that has data, it duplicates rows and damages the site.
 
 ## 8. SSL / WebSocket issues (Magneto Agent side, but affects the app UX)
 
 **Symptoms.** Magneto Agent's `/chat` terminal loads but stays blank. Browser console shows WebSocket connection refused. Repeated `/token` fetches with zero `/_clv/chat/ws` entries.
 
-**First check.** See [CLAUDE.md](../../../CLAUDE.md) — "Self-signed TLS certificates break WebSocket" section. This is an ingress / cert-issuer config, not Gibbon.
+**First check.** See `CLAUDE.md` (in Clouve's magneto repo) — "Self-signed TLS certificates break WebSocket" section. This is an ingress / cert-issuer config, not Gibbon.
 
 **Fix.** Reconfigure the ClusterIssuer with real ACME (HTTP-01 or DNS-01). Not in scope for the Gibbon DevOps skill — raise this as a platform issue.
 

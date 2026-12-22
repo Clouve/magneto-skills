@@ -24,7 +24,7 @@ upgrade-state.sh prints the version on the volume and the version in the image, 
 ```text
 SuiteCRM version on the volume: 8.10.2
 SuiteCRM version in the image: 8.10.2
-Start-up: finished (PID 1 is Apache).
+Start-up: finished (Apache is serving).
 Upgrade: No upgrade is under way.
 Scheduler: held (the image's scheduler setting is off, as on an install that existed before this image). No scheduled job runs until it is released: scheduler.sh release shows what would start, and lets it go with --yes-release after the user's yes.
 Backups kept by upgrades:
@@ -90,7 +90,7 @@ Gate. Show the user the list above with its numbers, and say: from the next minu
 /clouve/skills/suitecrm/plugin/skills/suitecrm/scripts/scheduler.sh release --yes-release
 ```
 
-It prints a line that starts with `Released:`, and the queue once more under "What starts now". A few minutes later, `scheduler.sh status` shows a fresh `last_run`, the day's results under `jobs_last_24_hours` and any failures under `last_failed_jobs`. Leaving the scheduler held is a fair choice too. Say what does not run until they decide.
+It prints a line that starts with `Released:`, the queue once more under "What starts now", and when the scheduler's first pass after the release ran (it waits up to 75 seconds for it). When no pass has run by then, its last line starts with "Still waiting" and gives a `scheduler.sh wait-pass` command that waits up to 75 seconds more: run it, and run it again while it says "Still waiting". A few minutes later, `scheduler.sh status` shows a fresh `last_run`, the day's results under `jobs_last_24_hours` and any failures under `last_failed_jobs`. Leaving the scheduler held is a fair choice too. Say what does not run until they decide.
 
 ### 4. The Manual Migration Tasks
 

@@ -9,6 +9,7 @@ The core-upgrade safety gate applies throughout ([SKILL.md → Safety gates](../
 - [ ] **Env names discovered**: `compgen -e | grep -iE 'wordpress|mysql|maria|host'`, and the passwords' names with `clv-secret --list | grep -iE 'wordpress|mysql|maria|host'`. Examples below assume the `WORDPRESS_DB_*` set, sibling host `WORDPRESS_HOST=wordpress`, and the default `wp_` prefix (confirm: `SHOW TABLES LIKE '%options';`).
 - [ ] **Channel inventory done** ([reference/shell-access.md](../reference/shell-access.md)). Probe SSH: `SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@"${WORDPRESS_HOST}" true`. It should pass on Shape A (the failure modes are in that file); on Shape B, or after a failed probe, plan on TCP + HTTP only.
 - [ ] **Shape identified** ([reference/stack-and-runtime.md](../reference/stack-and-runtime.md)). Quick check: `WORDPRESS_SITE_URL`/`WORDPRESS_ADMIN_*` in env + MariaDB from `SELECT VERSION();` ⇒ Shape A (Clouve-packaged); vanilla env + MySQL 8 ⇒ Shape B (developer compose).
+- [ ] **No stand-in answers** (Shape A): [scripts/verify-health.sh](../scripts/verify-health.sh) shows no stand-in. While one answers (every answer has the header `X-Clouve-Standin: wordpress`), the site is stopped for Clouve support or still being set up: don't upgrade, and follow [When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers).
 - [ ] **Backup taken now** — and the user has explicitly acknowledged its scope: with the shell on Shape A, [scripts/backup.sh](../scripts/backup.sh) archives `wp-content/` next to the dump; without it the backup is **DB-only** ([reference/backup-restore.md](../reference/backup-restore.md) — what that does and does not protect). Do not proceed on a stale or unacknowledged backup.
 - [ ] **Release notes read** — the target release's announcement on wordpress.org/news and its page under wordpress.org/documentation. Note new PHP/DB floors; compare against this stack ([reference/stack-and-runtime.md](../reference/stack-and-runtime.md)).
 - [ ] **Version invariant read and recorded** (step 1) — know your starting point before anything moves.
@@ -25,7 +26,8 @@ MYSQL_PWD="${WORDPRESS_DB_PASSWORD:-$(clv-secret WORDPRESS_DB_PASSWORD)}" mysql 
   SELECT option_name, option_value FROM wp_options
    WHERE option_name IN ('db_version','siteurl','home','template','stylesheet');"
 
-# 1b. Code version, inferred over HTTP (version.php is not in the DB):
+# 1b. Code version, inferred over HTTP (version.php is not in the DB). A stand-in answers /feed/ with 503
+#     and no generator line: with X-Clouve-Standin: wordpress on /, see the precondition above.
 curl -sS "http://${WORDPRESS_HOST}/feed/" | grep -o '<generator>[^<]*</generator>'
 
 # 1c. Canary row counts — capture, you'll compare after:
@@ -65,8 +67,21 @@ If asked to `wp core update` in place instead: decline and explain the image dri
 **Then wait for the container to come back** — [HTTP]:
 
 ```bash
-until curl -sfo /dev/null "http://${WORDPRESS_HOST}/"; do sleep 5; done; echo up
+up=no; end=$((SECONDS + 85))
+while [ "$SECONDS" -lt "$end" ]; do
+  h="$(curl -sI --max-time 5 "http://${WORDPRESS_HOST}/wp-login.php")"
+  if grep -qi '^X-Clouve-Standin:' <<< "$h"; then up=standin; break; fi
+  if grep -qE '^HTTP/[0-9.]+ [23]' <<< "$h"; then up=yes; break; fi
+  sleep 5
+done
+case "$up" in yes) echo up ;; standin) echo "a stand-in answers, not WordPress: stop" ;; *) echo "not back after 90 s" ;; esac
 ```
+
+It waits on `/wp-login.php`, which only WordPress answers with `200` (or a redirect).
+
+- `up`: go on to step 4.
+- `not back after 90 s`: run [scripts/verify-health.sh](../scripts/verify-health.sh) to see what answers, then run the wait again. A start that has to download a new image can take several minutes.
+- The stand-in line: a stand-in answers instead of WordPress (`X-Clouve-Standin: wordpress`) because this start stopped for Clouve support, so don't go on to step 4. Follow [When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers).
 
 ### 4. Run the DB schema update
 
@@ -88,8 +103,9 @@ curl -sS "http://${WORDPRESS_HOST}/feed/" | grep -o '<generator>[^<]*</generator
 
 # 5c. Probes: home, login, one permalink, one media URL from
 #     SELECT guid FROM wp_posts WHERE post_type='attachment' ORDER BY ID DESC LIMIT 1;
-curl -sSI "http://${WORDPRESS_HOST}/" | head -1
-curl -sSI "http://${WORDPRESS_HOST}/wp-login.php" | head -1
+# X-Clouve-Standin: wordpress in either answer means a stand-in answers, not WordPress: stop, as in step 3.
+curl -sSI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|X-Clouve-Standin)'
+curl -sSI "http://${WORDPRESS_HOST}/wp-login.php" | grep -iE '^(HTTP|X-Clouve-Standin)'
 ```
 
 Re-run the step 1c canary query — **no count may drop**. A drop in `wp_posts`/`wp_users`/`wp_postmeta` is the stop-and-rollback case: [rollback-from-backup.md](rollback-from-backup.md).

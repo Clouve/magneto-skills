@@ -16,7 +16,7 @@ Run through this after a tenant's first successful launch. Most items are settin
   ```bash
   curl -svI "$GIBBON_URL" 2>&1 | grep -E "issuer|subject"
   ```
-  If the issuer looks like a self-signed chain, escalate to Clouve ops — see [CLAUDE.md](../../../CLAUDE.md) "Self-signed TLS certificates break WebSocket" section.
+  If the issuer looks like a self-signed chain, escalate to Clouve ops — see `CLAUDE.md` (in Clouve's magneto repo) "Self-signed TLS certificates break WebSocket" section.
 - [ ] `gibbonSetting(absoluteURL)` matches `$GIBBON_URL` (auto-synced on every restart by `update-config.sh`):
   ```sql
   SELECT value FROM gibbonSetting WHERE scope='System' AND name='absoluteURL';
@@ -142,5 +142,5 @@ Summarize what you verified and what you changed. If any item is still "to do" (
 
 - Do NOT disable 2FA for the tenant "just for now."
 - Do NOT set `statsCollection='Y'` or `cuttingEdgeCode='Yes'` without an explicit opt-in.
-- Do NOT expose the installer directory — it is self-gated by `config.php`, do not remove it or move it.
+- Do NOT expose the installer directory. From 5.0.3 the image's Apache refuses `/installer`; on an older image only `config.php` guards it. Don't remove it or move it.
 - Do NOT skip the SMTP config check. A hardened Gibbon with no mailer looks secure but can't do half its job.

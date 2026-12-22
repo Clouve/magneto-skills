@@ -47,7 +47,11 @@
 # a table big enough to outlast the platform's health check, and a restart in the middle of it.
 #
 # Settings: see tests/lib/limesurvey-stack.sh (LS_TEST_PREFIX, LS_TEST_ZIP, LS_TEST_APP_IMAGE, LS_TEST_DB_IMAGE,
-# LS_TEST_KEEP, LS_TEST_OFFLINE=1 to leave out the one check that needs the Ubuntu package archive).
+# LS_TEST_KEEP, LS_TEST_OFFLINE=1 to leave out the one check that needs the Ubuntu package archive), and
+# LS_TEST_PLUGIN_DIR: the real SuiteCRM plugin's folder, whose classes/DataTransformer.php, DatabaseSchema.php and
+# SurveyPlanTrait.php the stand-in plugin loads, so that crm-link.sh map and mappings are checked against the plugin's
+# own plan (surveyPlan(), the sync's dry run, D503-934). It defaults
+# to the magneto checkout beside this one (../magneto/apps/limesurvey/image/installer/SuiteCRMIntegration).
 #
 # Needs docker. The first run builds three images (a few minutes, and the LimeSurvey release zip, about 120 MB,
 # unless LS_TEST_ZIP names a copy). A run takes about six minutes.
@@ -1102,7 +1106,8 @@ is "and writes no mapping" "0" "$(db_sql 1 "select count(*) from lime_question_a
 # crm-link.sh map with the plugin there: a module the plugin does not write to and a field SuiteCRM does not have
 # are refused before anything is stored. The plugin here is a stand-in with the real one's names and tables and
 # no SuiteCRM behind it (fixtures/SuiteCRMIntegration). The real image ships the real plugin, which needs a
-# SuiteCRM to name its fields, so there only the module is tried.
+# SuiteCRM to name its fields, so there only the module and the encrypted question are tried: with no SuiteCRM the
+# fields can't be read.
 mapped() { db_sql 1 "select coalesce((select value from lime_question_attributes a join lime_questions q on q.qid = a.qid where q.sid = 987002 and a.attribute = 'suitecrm_mappings_json' limit 1), 'none')"; }
 crm_qid="$(db_sql 1 "select qid from lime_questions where sid = 987002 and title = 'fullname'")"
 if app_root 1 'test -e /clouve/limesurvey/package/plugins/SuiteCRMIntegration'; then
@@ -1111,14 +1116,74 @@ if app_root 1 'test -e /clouve/limesurvey/package/plugins/SuiteCRMIntegration'; 
     code "the image's own SuiteCRM plugin is switched on" 0
 else
     crm=standin
+    # The stand-in has the real plugin's DataTransformer.php, so that the skill is checked against the plugin's own
+    # rule for what a field gets, never against a copy of it.
+    plugin_dir="${LS_TEST_PLUGIN_DIR:-$(cd "${here}/.." && pwd)/../magneto/apps/limesurvey/image/installer/SuiteCRMIntegration}"
+    if [ ! -f "${plugin_dir}/classes/DataTransformer.php" ]; then
+        echo "limesurvey-scripts: the real SuiteCRM plugin is not at ${plugin_dir}. Set LS_TEST_PLUGIN_DIR to its folder (magneto's apps/limesurvey/image/installer/SuiteCRMIntegration)" >&2
+        exit 1
+    fi
     docker cp -q "${ls_standin}/fixtures/SuiteCRMIntegration" "$(ls_app 1):/var/www/html/plugins/"
+    # And the real plugin's plan, with the sync's loaders and reading of a response (D503-934), and the class that
+    # loads the mappings, so that what crm-link.sh says is the plugin's own dry run of its sync.
+    for f in DataTransformer.php SurveyPlanTrait.php DatabaseSchema.php; do
+        if [ ! -f "${plugin_dir}/classes/${f}" ]; then
+            echo "limesurvey-scripts: the SuiteCRM plugin at ${plugin_dir} has no classes/${f} (5.0.3's plugin has it)" >&2
+            exit 1
+        fi
+        docker cp -q "${plugin_dir}/classes/${f}" "$(ls_app 1):/var/www/html/plugins/SuiteCRMIntegration/classes/${f}"
+    done
     app_root 1 'chown -R www-data:www-data /var/www/html/plugins/SuiteCRMIntegration'
     run "$S/extensions.sh plugin-activate SuiteCRMIntegration"
     code "a stand-in for the SuiteCRM plugin is switched on" 0
 fi
+# The plugin's settings as a 5.0.3 start writes them, with the settings an older image left (SuiteCRM's admin name
+# and database host), which status must not show. SuiteCRM's address answers nothing (port 9), at once.
+crm_secret='Crm-Link-Sec-7wQ4vN2pXe'
+crm_plugin="(select id from lime_plugins where name = 'SuiteCRMIntegration')"
+db_sql 1 "insert into lime_plugin_settings (plugin_id, model, model_id, \`key\`, value) values
+    (${crm_plugin}, null, null, 'enabled', '\"1\"'), (${crm_plugin}, null, null, 'suitecrm_url', '\"http://127.0.0.1:9\"'),
+    (${crm_plugin}, null, null, 'oauth_cc_client_id', '\"789aa2c1-b3d0-4e01-8c99-ddac7afa01c9\"'),
+    (${crm_plugin}, null, null, 'suitecrm_admin_user', '\"crm-old-admin-name\"'), (${crm_plugin}, null, null, 'suitecrm_db_host', '\"crm-old-db-host\"')"
+printf '{"op":"plugin-secret","value":"%s"}' "${crm_secret}" | helper 1 > /dev/null
+signouts() { app_root 1 'cat /var/www/html/plugins/SuiteCRMIntegration/signout-calls 2> /dev/null || true' | grep -c 'signed out' || true; }
+signouts_reset() { app_root 1 'rm -f /var/www/html/plugins/SuiteCRMIntegration/signout-calls'; }
+signouts_reset
 run "$S/crm-link.sh status"
 code "crm-link.sh status, with the plugin there" 0
 has "says the plugin is on" "SuiteCRM plugin: on"
+has "shows the link's client, that it is the Customer Kit's, and that a secret is stored" \
+    "The link's client: 789aa2c1-b3d0-4e01-8c99-ddac7afa01c9 (the Customer Kit's), secret stored"
+hasnt "and never the secret" "${crm_secret}"
+hasnt "no SuiteCRM admin setting" "crm-old-admin-name"
+hasnt "no SuiteCRM database setting" "crm-old-db-host"
+hasnt "no admin line" "SuiteCRM admin"
+hasnt "no database line" "SuiteCRM database"
+hasnt "and no Initialize OAuth2" "Initialize OAuth2"
+if [ "${crm}" = standin ] || app_root 1 'grep -q "function linkStatus" /var/www/html/plugins/SuiteCRMIntegration/SuiteCRMIntegration.php /clouve/limesurvey/package/plugins/SuiteCRMIntegration/SuiteCRMIntegration.php 2> /dev/null'; then
+    has "shows the plugin's Check Status rows" "Sign-in with the link's client ("
+    has "with the row of the encrypted questions" "Encrypted questions ("
+    if [ "${crm}" = standin ]; then
+        has "and its overall answer" "Check Status: the link to SuiteCRM works."
+        is "status signs out of SuiteCRM once, when it ends" "1" "$(signouts)"
+    fi
+else
+    has "a plugin from before 5.0.3 is named as such" "This plugin is from before release 5.0.3"
+fi
+# An encrypted question's answers are never sent (D503-151), so map refuses it, in the plugin's own words, and
+# stores nothing. unmap still clears it.
+db_sql 1 "update lime_questions set encrypted = 'Y' where qid = ${crm_qid}"
+signouts_reset
+run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name"
+code "an encrypted question is refused" 1
+has "in the plugin's own words" "fullname is an encrypted question, so its answers stay in LimeSurvey and can't be sent to SuiteCRM. Nothing was stored."
+is "and nothing was stored" "none" "$(mapped)"
+is "and nothing in the plugin's own table" "0" "$(db_sql 1 "select count(*) from lime_survey_crm_mappings where question_id = ${crm_qid}" 2> /dev/null || echo 0)"
+if [ "${crm}" = standin ]; then is "the refusal comes before any sign-in to SuiteCRM" "0" "$(signouts)"; fi
+run "$S/crm-link.sh unmap --question ${crm_qid}"
+code "unmap of an encrypted question still works" 0
+db_sql 1 "delete from lime_question_attributes where attribute = 'suitecrm_mappings_json'" > /dev/null   # the empty list it left
+db_sql 1 "update lime_questions set encrypted = 'N' where qid = ${crm_qid}"
 run "$S/crm-link.sh map --question ${crm_qid} --field Leeds:nope"
 code "a module the plugin does not write to is refused" 1
 has "the refusal names the modules it writes to" "It writes to: Leads, Cases"
@@ -1128,6 +1193,28 @@ run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name --field A
 code "one module that is not on the list refuses the whole mapping" 1
 is "and nothing was stored" "none" "$(mapped)"
 if [ "${crm}" = standin ]; then
+    # A mapping reads the field lists through the plugin's sign-in with the link's client, and map signs out once,
+    # when it ends, so SuiteCRM keeps no token of it.
+    crm_qid2="$(db_sql 1 "select qid from lime_questions where sid = 987002 and title = 'comments'")"
+    signouts_reset
+    run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name"
+    code "the first mapping is stored" 0
+    hasnt "and says nothing about setting up a sign-in" "OAuth2"
+    is "map signs out of SuiteCRM once, when it ends" "1" "$(signouts)"
+    signouts_reset
+    run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name"
+    code "a second map works too" 0
+    is "and signs out once too" "1" "$(signouts)"
+    # The question is encrypted after it was mapped: a sync leaves the mapping out (D503-151), and mappings says why.
+    db_sql 1 "update lime_questions set encrypted = 'Y' where qid = ${crm_qid}"
+    signouts_reset
+    run "$S/crm-link.sh mappings --survey 987002"
+    code "mappings works with an encrypted question that is mapped" 0
+    has "and says that its answers stay in LimeSurvey" "Its answers never arrive in Leads: first_name, because it is an encrypted question, so its answers stay in LimeSurvey."
+    is "and signs out once too" "1" "$(signouts)"
+    db_sql 1 "update lime_questions set encrypted = 'N' where qid = ${crm_qid}"
+    # Back to a question with no mapping, for the checks below.
+    db_sql 1 "delete from lime_question_attributes where attribute = 'suitecrm_mappings_json'; delete from lime_survey_crm_mappings" > /dev/null
     run "$S/crm-link.sh map --question ${crm_qid} --field Leads:nope"
     code "a field SuiteCRM does not have for the module is refused" 1
     has "the refusal names the fields it has" "Its fields: account_name, description, email1, first_name, last_name, phone_work"
@@ -1138,6 +1225,24 @@ if [ "${crm}" = standin ]; then
     has "and says the plugin's own table was written" "The plugin's own table: updated."
     is "the mapping is on the question, with the label and the type SuiteCRM gives the field" '[{"module":"Leads","field":"first_name","label":"First Name","type":"varchar","transformRule":""},{"module":"Cases","field":"description","label":"Description","type":"text","transformRule":""}]' "$(mapped)"
     is "and in the plugin's own table" "2" "$(db_sql 1 "select count(*) from lime_survey_crm_mappings where question_id = ${crm_qid}")"
+    # Several questions on one field. The plugin sends a text field every answered question, as "question: answer"
+    # (one per line on a long text field, separated by "; " on a one-line one), and any other field one answer only.
+    run "$S/crm-link.sh map --question ${crm_qid2} --field Cases:description --field Leads:first_name"
+    code "a second question on a long text field and on a one-line text field is mapped" 0
+    has "the output says what arrives in the long text field" 'Cases: description also gets the answer of fullname. Each answered question arrives on its own line, as "question: answer".'
+    has "and in the one-line field" 'Leads: first_name also gets the answer of fullname. The answered questions arrive together, as "question: answer", separated by "; ".'
+    run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name --field Cases:description --field Cases:priority"
+    code "a field that isn't text is mapped to one question" 0
+    run "$S/crm-link.sh map --question ${crm_qid2} --field Cases:priority"
+    code "a second question on it is refused" 1
+    has "the refusal names the question that has it and says why" 'Cases: priority already gets the answer of fullname (question '"${crm_qid}"'). It is not a text field, so it takes one answer'
+    has "and that nothing was stored" "Nothing was stored"
+    is "the second question keeps what it had" '[{"module":"Cases","field":"description","label":"Description","type":"text","transformRule":""},{"module":"Leads","field":"first_name","label":"First Name","type":"varchar","transformRule":""}]' \
+        "$(db_sql 1 "select value from lime_question_attributes where qid = ${crm_qid2} and attribute = 'suitecrm_mappings_json'")"
+    run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name --field Cases:priority"
+    code "mapping the same question to that field again is no second question" 0
+    run "$S/crm-link.sh unmap --question ${crm_qid2}"
+    code "unmap clears the second question's mapping" 0
     app_root 1 'touch /var/www/html/plugins/suitecrm-down'
     run "$S/crm-link.sh map --question ${crm_qid} --field Leads:last_name"
     code "while SuiteCRM does not answer, a field cannot be checked, so the mapping is refused" 1
@@ -1148,10 +1253,133 @@ if [ "${crm}" = standin ]; then
     code "unmap clears the mapping" 0
     is "on the question" "[]" "$(mapped)"
     is "and in the plugin's own table" "0" "$(db_sql 1 "select count(*) from lime_survey_crm_mappings where question_id = ${crm_qid}")"
+
+    # What map promises comes from the plugin's own plan (surveyPlan(), D503-601, D503-934), and map keeps the rules
+    # set in the question editor (D503-613). editor_maps QID JSON stores a mapping as the question editor does.
+    editor_maps() { db_sql 1 "delete from lime_question_attributes where qid = $1 and attribute = 'suitecrm_mappings_json'; insert into lime_question_attributes (qid, attribute, value, language) values ($1, 'suitecrm_mappings_json', '$2', null)" > /dev/null; }
+    mapped_q() { db_sql 1 "select coalesce((select value from lime_question_attributes where qid = $1 and attribute = 'suitecrm_mappings_json' limit 1), 'none')"; }
+    the_rule() { mapped_q "$1" | jq -r --arg f "$2" '.[] | select(.module + ":" + .field == $f) | .transformRule'; }
+    auto_name='[{"module":"Cases","field":"name","label":"Subject","type":"varchar","transformRule":"auto_survey_ref"}]'
+    plain_name='[{"module":"Cases","field":"name","label":"Subject","type":"varchar","transformRule":""}]'
+    # S5 and D503-613: the editor set split_middle on Cases: name; map adds a field and keeps the rule, and says what the
+    # rule can do.
+    editor_maps "${crm_qid}" '[{"module":"Cases","field":"name","label":"Subject","type":"varchar","transformRule":"split_middle"}]'
+    run "$S/crm-link.sh map --question ${crm_qid} --field Cases:name --field Cases:description"
+    code "a question with a rule set in the editor is mapped again, with one more field" 0
+    is "the field it had keeps the editor's rule (D503-613)" "split_middle" "$(the_rule "${crm_qid}" Cases:name)"
+    is "and the new field has none" "" "$(the_rule "${crm_qid}" Cases:description)"
+    has "the output names the rule it kept" "Cases: name keeps its rule split_middle."
+    has "and says when the rule leaves the field empty, and what then becomes of the record (D503-601)" \
+        "With split_middle, an answer of one or two words leaves Cases: name empty. When no other field of Cases has a value, no record is made, and the sync log says so."
+    if [[ "${out}" != *"Cases: description keeps"* && "${out}" != *"leaves Cases: description empty"* ]]; then ok "and nothing of the sort for the field with no rule"; else bad "and nothing of the sort for the field with no rule" "${out}"; fi
+    # S2: another question's auto rule fills the field, so this question's answer would never arrive there.
+    editor_maps "${crm_qid}" "${auto_name}"
+    db_sql 1 "delete from lime_question_attributes where qid = ${crm_qid2} and attribute = 'suitecrm_mappings_json'" > /dev/null
+    run "$S/crm-link.sh map --question ${crm_qid2} --field Cases:name"
+    code "a question on a field that another question's auto rule fills is refused (D503-601)" 1
+    has "the refusal names the question, its rule, and says the answer would never arrive" \
+        "Cases: name gets fullname's auto-generated value alone (question ${crm_qid}, rule auto_survey_ref), so this question's answer would never arrive there. Nothing was stored."
+    is "and nothing was stored" "none" "$(mapped_q "${crm_qid2}")"
+    # S3: this question's own auto rule (set in the editor) would take a field another question fills.
+    editor_maps "${crm_qid}" "${plain_name}"
+    editor_maps "${crm_qid2}" "${auto_name}"
+    run "$S/crm-link.sh map --question ${crm_qid2} --field Cases:name"
+    code "an auto rule onto a field another question fills is refused (D503-601)" 1
+    has "the refusal names the question whose answers would stop arriving" \
+        "The rule auto_survey_ref would fill Cases: name with its auto-generated value alone, so the answers of fullname (question ${crm_qid}) would never arrive there. Nothing was stored."
+    is "and the question keeps what it had" "${auto_name}" "$(mapped_q "${crm_qid2}")"
+    # S6: mappings shows the clash the editor made: fullname's answers never arrive in Cases: name.
+    run "$S/crm-link.sh mappings --survey 987002"
+    code "mappings, with an auto rule and a plain mapping on one field" 0
+    has "names the field whose answers never arrive, and why (D503-601)" \
+        "Its answers never arrive in Cases: name, because the rule auto_survey_ref of comments (question ${crm_qid2}) fills that field alone."
+    if [[ "$(grep -c 'never arrive' <<< "${out}")" = 1 ]]; then ok "and only for that question"; else bad "and only for that question" "${out}"; fi
+    # S9 (bundle 1 r6, D503-912): two auto rules on one field. The plugin's sync takes the questions in the order its
+    # readableAnswers() gives them (the survey's own, questionPlaces()), and map and mappings ask the plugin's plan,
+    # which takes the same places, so the rule that fills the field is the first question's in that order, also after
+    # comments is moved before fullname (in their group, or by its group's place).
+    editor_maps "${crm_qid}" "${auto_name}"
+    editor_maps "${crm_qid2}" '[{"module":"Cases","field":"name","label":"Subject","type":"varchar","transformRule":"auto_uuid"}]'
+    run "$S/crm-link.sh mappings --survey 987002"
+    code "mappings, with two auto rules on one field" 0
+    has "the rule of the first question in the survey's order fills it (D503-912)" \
+        "Its answers never arrive in Cases: name, because the rule auto_survey_ref of fullname (question ${crm_qid}) fills that field alone."
+    g1="$(db_sql 1 "select gid from lime_questions where qid = ${crm_qid}")"
+    g2="$(db_sql 1 "select gid from lime_questions where qid = ${crm_qid2}")"
+    if [ "${g1}" = "${g2}" ]; then
+        o2="$(db_sql 1 "select question_order from lime_questions where qid = ${crm_qid2}")"
+        db_sql 1 "update lime_questions set question_order = (select o from (select question_order - 1 as o from lime_questions where qid = ${crm_qid}) x) where qid = ${crm_qid2}" > /dev/null
+        back="update lime_questions set question_order = ${o2} where qid = ${crm_qid2}"
+    else
+        o2="$(db_sql 1 "select group_order from lime_groups where gid = ${g2} limit 1")"
+        db_sql 1 "update lime_groups set group_order = (select o from (select group_order - 1 as o from lime_groups where gid = ${g1} limit 1) x) where gid = ${g2}" > /dev/null
+        back="update lime_groups set group_order = ${o2} where gid = ${g2}"
+    fi
+    run "$S/crm-link.sh mappings --survey 987002"
+    has "with comments moved before fullname, comments' rule fills it, as at the plugin's next sync" \
+        "Its answers never arrive in Cases: name, because the rule auto_uuid of comments (question ${crm_qid2}) fills that field alone."
+    db_sql 1 "${back}" > /dev/null
+    # S10 (bundle 1 r7, D503-934): the question editor stores every row, so one question can map a field twice. The
+    # sync runs each row, and the auto rule's row fills the field alone, whichever comes first; mappings says the other
+    # row's answers never arrive, and names the rule.
+    for rows in '[{"module":"Cases","field":"description","label":"Description","type":"text","transformRule":""},{"module":"Cases","field":"description","label":"Description","type":"text","transformRule":"auto_uuid"}]' \
+                '[{"module":"Cases","field":"description","label":"Description","type":"text","transformRule":"auto_uuid"},{"module":"Cases","field":"description","label":"Description","type":"text","transformRule":""}]'; do
+        editor_maps "${crm_qid2}" "${rows}"
+        run "$S/crm-link.sh mappings --survey 987002"
+        code "mappings, with one question on one field twice, once with auto_uuid" 0
+        has "the row with no rule never arrives: the auto rule's row fills the field alone (D503-934)" \
+            "Its answers never arrive in Cases: description, because the rule auto_uuid of comments (question ${crm_qid2}) fills that field alone."
+        if [[ "$(grep -c 'never arrive' <<< "${out}")" = 1 ]]; then ok "and only that row"; else bad "and only that row" "${out}"; fi
+    done
+    editor_maps "${crm_qid2}" '[]'
+    # S8 (bundle 1 r5, D503-868): a field whose SuiteCRM type takes none of a question's answers, or only some. channels
+    # is a multiple choice and Cases: priority a list field (enum), which takes no ticked codes; rating is a list, whose
+    # codes a number field (Cases: case_number, int) takes only when they are numbers.
+    db_sql 1 "delete from lime_question_attributes where attribute = 'suitecrm_mappings_json'; delete from lime_survey_crm_mappings" > /dev/null
+    ch_qid="$(db_sql 1 "select qid from lime_questions where sid = 987002 and title = 'channels' and parent_qid = 0")"
+    rt_qid="$(db_sql 1 "select qid from lime_questions where sid = 987002 and title = 'rating' and parent_qid = 0")"
+    run "$S/crm-link.sh map --question ${ch_qid} --field Cases:priority"
+    code "a multiple choice onto a list field is refused: none of its answers can arrive there (D503-868)" 1
+    has "the refusal names the question, the field and its type, and says what to do instead" \
+        "None of channels's answers can arrive in Cases: priority: a field of SuiteCRM type enum takes none of the answers this kind of question gives. Nothing was stored. Map it to a text field (SuiteCRM type varchar or text), where its answers arrive as text."
+    is "and nothing was stored" "none" "$(mapped_q "${ch_qid}")"
+    run "$S/crm-link.sh map --question ${ch_qid} --field Cases:description"
+    code "the same question onto a text field is mapped" 0
+    if [[ "${out}" != *"arrive"* ]]; then ok "with no warning"; else bad "with no warning" "${out}"; fi
+    # The plan tries the survey's own codes (D503-934): rating's are A1 and A2, which no number field takes. With A2 made
+    # 3, some of its answers fit (put back after the mappings below).
+    db_sql 1 "update lime_answers set code = '3' where qid = ${rt_qid} and code = 'A2'" > /dev/null
+    run "$S/crm-link.sh map --question ${rt_qid} --field Cases:case_number"
+    code "a list question onto a number field is mapped, as one of its codes is a number" 0
+    has "and the output says that some answers don't arrive, and what then becomes of the record" \
+        "Some of rating's answers don't arrive in Cases: case_number: a field of SuiteCRM type int takes only some of the answers this kind of question gives. When no other field of Cases has a value, no record is made, and the sync log says so."
+    # The question editor can still put channels on Cases: priority: mappings marks it, by the field's real type.
+    editor_maps "${ch_qid}" '[{"module":"Cases","field":"priority","label":"Priority","type":"varchar","transformRule":""}]'
+    run "$S/crm-link.sh mappings --survey 987002"
+    code "mappings, with a multiple choice on a list field and a list on a number field" 0
+    has "names the field whose type takes none of the question's answers, by its type in SuiteCRM's list (D503-868)" \
+        "Its answers never arrive in Cases: priority, because a field of SuiteCRM type enum takes none of the answers this kind of question gives."
+    has "and the field that takes only some of the other question's answers" \
+        "Some of its answers may not arrive in Cases: case_number: a field of SuiteCRM type int takes only some of the answers this kind of question gives."
+    db_sql 1 "update lime_answers set code = 'A2' where qid = ${rt_qid} and code = '3'" > /dev/null
+    app_root 1 'touch /var/www/html/plugins/suitecrm-down'
+    run "$S/crm-link.sh mappings --survey 987002"
+    code "mappings while SuiteCRM's field list can't be read" 0
+    has "says that each mapped field can't be checked, and why" \
+        "Whether its answers arrive in Cases: priority can't be checked, because SuiteCRM's fields for Cases could not be read: SuiteCRM did not answer (Exception)."
+    if [[ "${out}" != *"never arrive"* ]]; then ok "and promises nothing either way"; else bad "and promises nothing either way" "${out}"; fi
+    app_root 1 'rm -f /var/www/html/plugins/suitecrm-down'
+    # S7: status counts the answer sets whose record was not made.
+    db_sql 1 "insert into lime_survey_crm_sync_log (response_id, survey_id, crm_module, sync_status, error_message) values (7, 987002, 'Cases', 'partial', 'No Cases record: test'), (8, 987002, 'Cases', 'partial', 'No Cases record: test'), (9, 987002, 'Leads', 'success', null)" > /dev/null
+    run "$S/crm-link.sh status"
+    code "status, with two partial rows in the sync log" 0
+    has "counts them as not made, and says why" "1 worked, 0 failed, 2 not made, because none of their answers arrived in a field (the sync log's partial rows say why)"
+    db_sql 1 "delete from lime_question_attributes where attribute = 'suitecrm_mappings_json'; delete from lime_survey_crm_mappings; delete from lime_survey_crm_sync_log" > /dev/null
 else
     run "$S/crm-link.sh map --question ${crm_qid} --field Leads:first_name"
     code "with no SuiteCRM to name the fields, a field cannot be checked, so the mapping is refused" 1
     has "and the message says why" "could not be read from SuiteCRM"
+    hasnt "and says nothing about setting up a sign-in" "OAuth2"
     is "and nothing was stored" "none" "$(mapped)"
 fi
 # The plugin goes again, so that the rest of this test runs on a LimeSurvey on its own.
@@ -1538,7 +1766,7 @@ run "$S/verify-health.sh"
 has "on a new site, verify-health.sh says that nothing encrypted is stored yet" "[OK]   keys: nothing encrypted is stored yet"
 printf '{"op":"plugin-secret","value":"Crm-Pw-3fH7kQ2xLm"}' | helper 2 > /dev/null
 run "$S/verify-health.sh"
-has "with a password of the SuiteCRM plugin stored, it tests the keys against that" "[OK]   keys: the encryption keys read what the database holds encrypted"
+has "with the SuiteCRM plugin's link secret stored, it tests the keys against that" "[OK]   keys: the encryption keys read what the database holds encrypted"
 docker exec -u www-data "$(ls_app 2)" sh -c 'cd /var/www/html/application/config && cp -p security.php /tmp/lss-security.kept && sed -E "s/([0-9a-f]{16})([0-9a-f]{16,})/\2\1/" /tmp/lss-security.kept > security.php'
 while IFS= read -r value; do keys_values+=("${value}"); done < <(ls_security_values 2)
 run "$S/verify-health.sh"
@@ -1893,7 +2121,8 @@ sweep "the first temporary password" "${jane_pw}"
 sweep "the second temporary password" "${jane_pw2}"
 sweep "the password of the account whose reply was lost" "${lost_pw}"
 sweep "the password of the last account made" "${busy2_pw}"
-sweep "the SuiteCRM plugin's stored password" "Crm-Pw-3fH7kQ2xLm"
+sweep "the SuiteCRM plugin's stored link secret" "Crm-Pw-3fH7kQ2xLm"
+sweep "the link secret crm-link.sh status read" "${crm_secret}"
 sweep_all "the values of security.php, of both deployments" "${keys_values[@]}"
 sweep_all "the admin accounts' session tokens and password-link keys" "${session_tokens[@]}"
 # Access codes are looked for in what the scripts printed and in the arguments of the programs they started.

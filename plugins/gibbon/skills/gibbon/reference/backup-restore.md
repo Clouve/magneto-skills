@@ -93,7 +93,7 @@ After a restore, before you tell the user "you're good":
 2. **`gibbonSetting(version) == version.php $version`.** If they diverge, run `update.php` or ask the user to.
 3. **`absoluteURL` matches the tenant's current `$GIBBON_URL`.** Our `update-config.sh` should handle this on next restart; confirm.
 4. **Admin login works.** Ask the user to log in. Don't touch the password yourself.
-5. **HTTP 200 on `/index.php`** and the home page renders. `curl -sI https://$tenant/index.php`.
+5. **HTTP 200 on `/index.php` with no `X-Clouve-Standin` header**, and the home page renders. `curl -sI https://$tenant/index.php`. With that header, a stand-in answers instead of Gibbon: the restored site stopped at its start for Clouve support, as a restore that came back without part of the site (`config.php`, say) does. The restore isn't done. Follow [When a stand-in answers](operations-and-signals.md#when-a-stand-in-answers).
 6. **Cron runs.** After a minute, `/var/log/gibbon-cron.log` should show a fresh tick (or idle ticks suppressed — check `service cron status`).
 
 ## How often should the tenant back up?

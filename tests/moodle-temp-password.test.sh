@@ -19,8 +19,9 @@
 # file or its folder can be read by others, or the file didn't exist before the set call; when a run that changed
 # nothing leaves the file, or one that may have changed the password deletes it; when the username doesn't reach php
 # as one argument; when ssh lacks either host-key option or closes the set call's stdin; or when --remove deletes
-# anything outside ~/moodle-passwords. It also reads the program: it takes the password from stdin and makes the
-# calls Moodle's own pages make.
+# anything outside ~/moodle-passwords; or when an account synced from Gibbon (auth = 'db') gets a file or a set call
+# (its password is the admin's to set in Moodle's own form, D503-4). It also reads the program: it takes the password
+# from stdin, makes the calls Moodle's own pages make, and refuses a synced account in both halves.
 #
 # No network and no Docker: the script runs under `env -i` with the stand-ins first on PATH, and everything is written
 # under mktemp -d.
@@ -163,7 +164,11 @@ case "$mode" in
     line="$(awk -F'\t' -v u="$lower" '$1 == u { print $2 "\t" $3; exit }' "$FAKE_STATE/accounts")"
     if [ -z "$line" ]; then echo "RESULT unchanged no-account"; exit 0; fi
     id="${line%%$'\t'*}" auth="${line#*$'\t'}"
-    case "$auth" in manual | db | email) echo "RESULT found id=$id auth=$auth" ;; *) echo "RESULT unchanged not-local auth=$auth" ;; esac
+    case "$auth" in
+      manual | email) echo "RESULT found id=$id auth=$auth" ;;
+      db) echo "RESULT unchanged synced auth=db" ;;
+      *) echo "RESULT unchanged not-local auth=$auth" ;;
+    esac
     ;;
   set)
     pw="${input%$'\n'}"
@@ -212,7 +217,8 @@ run() {
   mkdir -p "$state" "$home"
   : > "$state/argv"
   rm -f "$state"/php-* "$state/files-at-ssh" "$state/ssh-n" "$state/sudo-users" "$state/ssh-stdout" "$state/env"
-  [ -f "$state/accounts" ] || printf 'maya.patel\t42\tmanual\nadmin\t2\tmanual\nsso.user\t9\toauth2\n' > "$state/accounts"
+  [ -f "$state/accounts" ] ||
+    printf 'maya.patel\t42\tmanual\nadmin\t2\tmanual\nsso.user\t9\toauth2\nsynced.student\t51\tdb\n' > "$state/accounts"
   env -i HOME="$home" PATH="$bin:/usr/bin:/bin" TMPDIR="$work" LANG=C.UTF-8 FAKE_STATE="$state" \
     FAKE_PWDIR="$home/moodle-passwords" MOODLE_HOST=moodle-host MOODLE_URL=https://lms.example.test \
     CLOUVE_OPS_PASSWORD=ops-secret ${vars[@]+"${vars[@]}"} bash "$SCRIPT" "$@" > "$out" 2> "$err"
@@ -273,7 +279,7 @@ check "the clouve-ops password reaches sshpass in its environment only" \
 echo
 echo "A username with a quote, spaces, \$ and ;"
 mkdir -p "$work/quote/state"
-printf "o'hara x\$y;z\t7\tdb\n" > "$work/quote/state/accounts"
+printf "o'hara x\$y;z\t7\tmanual\n" > "$work/quote/state/accounts"
 run quote -- "O'Hara x\$y;z"
 check "exits 0, and the username reaches php as one argument, unexpanded" \
   '[ "$rc" -eq 0 ] && [ "$(call 1 2)" = "O'"'"'Hara x\$y;z" ] && [ "$(call 2 2)" = 7 ]' || show "$err"
@@ -287,6 +293,14 @@ check "no such account: exit 2, no file, no set call, and the refusal doesn't re
 run sso -- sso.user
 check "an SSO account: exit 2, no file, and stderr names the sign-in method and where its password is set" \
   '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ] && grep -qF oauth2 "$err" && grep -qi "identity provider" "$err"' || show "$err"
+# An account synced from Gibbon (auth = 'db', the Education Kit): its password is the admin's to set in Moodle's own
+# form, which keeps it at any time, never the assistant's (D503-4; the gibbon skill's add-a-user playbook says the same).
+run synced -- synced.student
+check "an account synced from Gibbon (auth = db): exit 2, no file, and no set call" \
+  '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ] && [ "$(wc -l < "$state/php-calls")" = 1 ]' || show "$err"
+check "  and stderr sends the admin to Moodle's own form and names the gibbon skill's playbook" \
+  'grep -qF "Edit profile" "$err" && grep -qF "keeps a password set there" "$err" && grep -qF "add-a-user.md" "$err" \
+   && grep -qF "Nothing was changed." "$err"' || show "$err"
 run policy FAKE_SET=policy -- maya.patel
 check "the site's password policy refuses it: exit 2, the file is deleted, and stderr gives Moodle's rule" \
   '[ "$rc" -eq 2 ] && [ -z "$(password_files)" ] && grep -qF "at least 3 digit(s)" "$err"' || show "$err"
@@ -378,6 +392,12 @@ for call in "stream_get_contents(STDIN)" "->user_update_password(" "unset_user_p
   "validate_internal_user_password(" "prevent_local_passwords()" "'deleted' => 0"; do
   check "it calls $call" 'grep -qF -- "$call" <<< "$prog"'
 done
+# The program refuses a synced account in both halves, before anything changes: a set by id never reaches one either.
+synced_at="$(grep -nF "\$user->auth === 'db'" <<< "$prog" | head -n 1 | cut -d: -f1)"
+change_at="$(grep -nF -- "->user_update_password(" <<< "$prog" | head -n 1 | cut -d: -f1)"
+lookup_at="$(grep -nF "if (\$mode === 'lookup') {" <<< "$prog" | head -n 1 | cut -d: -f1)"
+check "it refuses an account synced from Gibbon (auth 'db') in both halves, before the lookup answers and the change" \
+  '[ -n "$synced_at" ] && [ -n "$change_at" ] && [ -n "$lookup_at" ] && [ "$synced_at" -lt "$lookup_at" ] && [ "$synced_at" -lt "$change_at" ] && grep -qF "clv_result('"'"'unchanged synced auth=db'"'"')" <<< "$prog"'
 check "no echo, print or var_dump line names \$password" \
   '! grep -qF "\$password" < <(grep -E "^[^/]*\b(echo|print|printf|var_dump|var_export|print_r)\b" <<< "$prog")'
 

@@ -14,10 +14,9 @@
 #   0 — info gathered successfully
 #   1 — required env missing
 #   2 — SSH or php call failed
+#   64 — an argument it doesn't take; nothing was done
 
 set -euo pipefail
-
-: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 usage() {
     cat <<EOF
@@ -28,9 +27,13 @@ ini limits relevant to Moodle. Read-only.
 EOF
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    usage; exit 0
-fi
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) echo "ERROR: this script takes no arguments; nothing was done" >&2; usage >&2; exit 64 ;;
+esac
+
+: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 : "${MOODLE_HOST:?MOODLE_HOST not set}"
 : "${CLOUVE_OPS_PASSWORD:?CLOUVE_OPS_PASSWORD not set}"

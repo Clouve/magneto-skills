@@ -187,7 +187,7 @@ php admin/cli/check_database_schema.php
 
 ## "Magneto Agent can't reach the moodle container"
 
-Out of skill scope — that's a Clouve platform / pod networking issue, not a Moodle issue. Confirm with `curl -v http://${MOODLE_HOST}/` from Magneto Agent. If 0 bytes / connection refused / DNS fail, it's not Moodle.
+Out of skill scope — that's a Clouve platform / pod networking issue, not a Moodle issue. Confirm with `curl -v http://${MOODLE_HOST}/` from Magneto Agent. If 0 bytes / connection refused / DNS fail, it's not Moodle. An answer with the header `X-Clouve-Standin: moodle` means the container is reachable but a stand-in answers: Moodle is stopped for Clouve support or its first install is running, and `scripts/verify-health.sh` says which.
 
 ## When to escalate to Clouve ops
 

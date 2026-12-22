@@ -17,11 +17,11 @@ Every file is `0755`. Apache runs as `www-data`. This is the broadest-read + nar
 
 ## Installer lockdown
 
-Gibbon does not ship a "rename `/installer` after install" story. The `installer/` directory stays at `/var/www/html/installer/` forever. It is **protected by the presence of `config.php`**: the installer code itself early-returns if `config.php` already exists and has a valid `$version`. That is the lockdown.
+Gibbon does not ship a "rename `/installer` after install" story. The `installer/` directory stays at `/var/www/html/installer/` forever. From 5.0.3 the image's Apache refuses it: every request under `/installer` gets `403`, whether `config.php` is there or not. On an older image the only lock is Gibbon's own: the installer code returns early if `config.php` already exists and has a valid `$version`.
 
 Implications:
-- Do not delete `/var/www/html/config.php` without a backup; doing so "unlocks" the installer and anyone hitting `/installer/install.php` can re-initialize the DB.
-- If a tenant has a stale `config.php` from a prior instance and it points at a real DB, the installer refuses to run — good. But if `config.php` is empty or syntactically broken, the installer re-opens — bad. A corrupt `config.php` is an installer-re-exposure risk, not just a 500.
+- Never delete `/var/www/html/config.php`. The site stops working, and the next start stops for Clouve support. On an image older than 5.0.3 it also "unlocks" the installer, and anyone hitting `/installer/install.php` can re-initialize the DB.
+- If a tenant has a stale `config.php` from a prior instance and it points at a real DB, the installer refuses to run — good. But on an image older than 5.0.3, an empty or syntactically broken `config.php` opens the installer again, so there a corrupt `config.php` is an installer-re-exposure risk, not just a 500.
 
 ## Authentication & sessions
 

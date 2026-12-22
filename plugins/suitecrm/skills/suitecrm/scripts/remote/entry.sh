@@ -13,14 +13,14 @@
 #          check    runs nothing: only the checks
 #
 # The busy check (guard.sh, sc_busy_reason) refuses while the image installs or upgrades, while a restore
-# marker is there, and while PID 1 is not Apache (the container is still starting, or waits). Nothing in a
+# marker is there, and while Apache isn't serving (the container is still starting, or waits). Nothing in a
 # state folder that is not root's is believed. Two scripts get past part of the check, because they are the
 # way out:
-#   restore.sh         runs over a restore marker. While PID 1 is not Apache it runs when a marker is there,
+#   restore.sh         runs over a restore marker. While Apache isn't serving it runs when a marker is there,
 #                      so that a restore that was cut off can be finished in a container that waits for it,
 #                      and when the image says that it waits for a person. It does not run in a container
 #                      that is still starting
-#   backup.sh --list   runs over a restore marker and while PID 1 is not Apache: it only reads
+#   backup.sh --list   runs over a restore marker and while Apache isn't serving: it only reads
 # Everything that changes CRM data, and a new backup, is refused in those states.
 #
 # Exit codes of its own: 75 SuiteCRM is being installed or upgraded, a restore is under way or was cut off, or

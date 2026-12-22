@@ -122,9 +122,11 @@ SELECT option_name, option_value FROM wp_options
 
 ```bash
 # [HTTP] probes (a 301 to the public URL is normal for in-pod curl):
-curl -sSI "http://${WORDPRESS_HOST}/" | head -1
-curl -sSI "http://${WORDPRESS_HOST}/wp-login.php" | head -1
+curl -sSI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|X-Clouve-Standin)'
+curl -sSI "http://${WORDPRESS_HOST}/wp-login.php" | grep -iE '^(HTTP|X-Clouve-Standin)'
 curl -sS  "http://${WORDPRESS_HOST}/feed/" | grep -o '<generator>[^<]*</generator>'
 ```
+
+After a restore, `/wp-login.php` answers 200 with no `X-Clouve-Standin` header. With that header, a stand-in answers instead of WordPress: the restored site stopped at its start for Clouve support, and the restore isn't done. Follow [When a stand-in answers](troubleshooting.md#when-a-stand-in-answers).
 
 Then pick a recent attachment (`SELECT guid FROM wp_posts WHERE post_type='attachment' ORDER BY ID DESC LIMIT 3;`) and probe one media URL — after a DB-only restore this is exactly the canary that exposes missing upload bytes. The only true test of a backup is restoring it somewhere; anything less is hope-driven.

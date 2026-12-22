@@ -11,6 +11,10 @@ See [reference/module-lifecycle.md](../reference/module-lifecycle.md#stuck-state
 - The Odoo log shows `base.partially_updated_database` warnings.
 - A partial upgrade was interrupted by a crash, kill signal, or timeout.
 
+## Precondition
+
+- [ ] `bash /clouve/skills/odoo/plugin/skills/odoo/scripts/verify-health.sh` says that Odoo answers. While Odoo is stopped or being set up, a stand-in answers `/web/health` with 200, and an `odoo` command could make a new, empty database: tell the user what the script says and stop ([When a stand-in answers](../reference/stack-and-runtime.md#when-a-stand-in-answers)).
+
 ## Step 1: Confirm the stuck state
 
 Check which modules are in a transitional state:
@@ -96,7 +100,7 @@ EOF"
 
 ## Step 5: Re-run the upgrade
 
-Odoo stays up. Re-run the module upgrade that was interrupted (see [playbooks/install-or-upgrade-module.md](install-or-upgrade-module.md)); when it finishes, the running server reloads its registry by itself. If the module's code in `/mnt/extra-addons` changed since Odoo last started, restart Odoo in its container first (`SIGHUP`, step 2 of that playbook):
+Odoo stays up. Re-run the module upgrade that was interrupted (see [playbooks/install-or-upgrade-module.md](install-or-upgrade-module.md)); when it finishes, the running server reloads its registry by itself. If the module's code in `/mnt/extra-addons` changed since Odoo last started, restart Odoo first (`scripts/restart.sh`, step 2 of that playbook):
 
 ```bash
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \

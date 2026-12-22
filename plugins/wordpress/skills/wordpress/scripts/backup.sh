@@ -53,11 +53,9 @@
 #   2 — mysqldump failed
 #   3 — wp-content tar failed AFTER the shell probe succeeded (unexpected)
 #   4 — dump artifact empty, truncated, or failed verification
+#   64 — an argument it doesn't take; nothing was done
 
 set -euo pipefail
-
-: "${WORDPRESS_DB_PASSWORD:=$(clv-secret WORDPRESS_DB_PASSWORD)}"
-: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 usage() {
     cat <<EOF
@@ -72,9 +70,14 @@ Output goes to \$HOME/backups/wordpress/.
 EOF
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    usage; exit 0
-fi
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) echo "ERROR: this script takes no arguments; nothing was done" >&2; usage >&2; exit 64 ;;
+esac
+
+: "${WORDPRESS_DB_PASSWORD:=$(clv-secret WORDPRESS_DB_PASSWORD)}"
+: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 log() { printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 err() { printf '[%s] ERROR: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }

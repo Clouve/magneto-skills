@@ -4,6 +4,10 @@ Use this playbook on a brand-new Moodle install (or any time the tenant asks "is
 
 This is a checklist, not a step-by-step recipe — many of these are quick UI clicks. The order is roughly importance: the first 5 are non-negotiable; the rest are defense-in-depth.
 
+## Preconditions
+
+- Moodle is installed: `scripts/verify-health.sh` shows no stand-in, and the admin can sign in. On a new site the first install may still be running. While a stand-in answers on port 80 (every answer has the header `X-Clouve-Standin: moodle`), Moodle is still being set up or is stopped for Clouve support: change no setting and don't touch `config.php`. Tell the user what verify-health.sh says, and harden the site once it passes.
+
 ## 1. Confirm HTTPS + cookie security
 
 ```sql
@@ -64,7 +68,7 @@ $CFG->pathtodot       = '/usr/bin/dot';        // if Graphviz is used
 
 Why: blocks an admin (or anyone who can post as admin via XSS) from setting `pathtoclam = /tmp/evil.sh` and triggering arbitrary code execution. See [reference/security.md](../reference/security.md).
 
-After editing `config.php`, restart Apache to pick up the change:
+After editing `config.php`, reload Apache to pick up the change (only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running):
 
 ```bash
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${MOODLE_HOST} 'sudo apachectl graceful'
@@ -130,6 +134,7 @@ Disallows triggering cron via HTTP. The CLI cron (`admin/cli/cron.php`) is the o
 ```bash
 curl -sI "http://${MOODLE_HOST}/admin/cron.php"
 # Expected: 403 Forbidden or similar — anything but 200.
+# A 503 with X-Clouve-Standin: moodle among the headers is the stand-in, not a hardened site: Moodle isn't running.
 ```
 
 ## 9. Enable antivirus on uploads (optional but recommended for schools)

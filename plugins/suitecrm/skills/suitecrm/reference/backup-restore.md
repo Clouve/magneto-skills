@@ -120,7 +120,7 @@ A restore writes the file `tmp/clouve-backup/restore-in-progress` before it chan
 - `verify-health.sh` reports RED on its `restore` line and names the marker.
 - A marker with a job that `--status` shows as running is a restore still at work. Wait for it.
 - A restore that failed ends with 4 and keeps the marker and the hold, and its output names the step. Run the restore again, of the same backup or of the one taken just before it. Running it again is always safe. No new backup is asked for then, because a backup of a half-restored state is worth nothing.
-- A container that restarts while the marker is there does not start SuiteCRM. It keeps a stand-in page up that says "SuiteCRM is being restored", with the SSH channel, and waits for the marker to go. PID 1 is then not Apache, and `upgrade-state.sh` says `the container is waiting: a restore was cut off (run the restore again)`. `restore.sh` still runs in that state. When it is complete, the container finishes its start by itself.
+- A container that restarts while the marker is there does not start SuiteCRM. It keeps a stand-in page up that says "SuiteCRM is being restored", with the SSH channel, and waits for the marker to go. Apache isn't running then, and `upgrade-state.sh` says `the container is waiting: a restore was cut off (run the restore again)`. `restore.sh` still runs in that state. When it is complete, the container finishes its start by itself.
 - Never remove the marker by hand. If the restore keeps failing at the same step, that is a request to Clouve support.
 
 ## A backup on the same volume is not disaster recovery

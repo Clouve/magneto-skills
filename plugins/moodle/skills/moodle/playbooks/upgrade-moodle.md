@@ -102,7 +102,7 @@ This step is outside Magneto Agent — the tenant clicks "Update" in the Clouve 
 
 > Trigger the app update from the Clouve marketplace. The `moodle` container will be recreated with the new code; your data volumes (`moodledata`, the DB volume) are preserved.
 
-Wait for the container to come back up. On the Clouve image the upgrade runs during that start, in maintenance mode and before Apache answers, so a big site can take several minutes. Then confirm the login page answers 200: `curl -sI -H "Host: ${MOODLE_URL#*://}" http://${MOODLE_HOST}/login/index.php` (Moodle answers any other host with a 303).
+Wait for the container to come back up. On the Clouve image the upgrade runs during that start, in maintenance mode and before Apache answers, so a big site can take several minutes. Then confirm the login page answers 200: `curl -sI -H "Host: ${MOODLE_URL#*://}" http://${MOODLE_HOST}/login/index.php` (Moodle answers any other host with a 303). A `503` with the header `X-Clouve-Standin: moodle` means a stand-in answers because this start stopped for Clouve support, not that the upgrade is still running: run `scripts/verify-health.sh`, tell the user the reason it prints from the stop's note, and don't go on to step 6.
 
 ### 6. Run the upgrade (only if one is still pending)
 

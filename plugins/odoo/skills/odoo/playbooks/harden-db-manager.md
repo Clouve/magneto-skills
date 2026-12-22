@@ -57,15 +57,24 @@ A first `1` means locked. A `0` means the manager is open: either step 3 left it
 
 1. Open it, and restart Odoo so it reads `odoo.conf` again (Odoo re-executes itself with the same config). Then wait
    for the database list to answer: `/web/health` can still answer from the old process before the restart lands.
+   Start with the health check, on its own:
+
+   ```bash
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/verify-health.sh
+   ```
+
+   If it says that Odoo is stopped or being set up, change nothing and tell the user what it says
+   ([When a stand-in answers](../reference/stack-and-runtime.md#when-a-stand-in-answers)). When Odoo answers, open the
+   manager. If restart.sh says that nothing was restarted, do step 4.
 
    ```bash
    SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
      "sudo sed -i 's/^list_db = False$/list_db = True/' /etc/odoo/odoo.conf"
-   SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
-     'grep -q odoo /proc/1/cmdline && sudo kill -HUP 1'
-   for i in $(seq 1 30); do
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh
+   end=$((SECONDS + 60))
+   while [ "$SECONDS" -lt "$end" ]; do
      sleep 2
-     curl -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
+     curl --max-time 5 -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
        "http://${ODOO_HOST}:8069/web/database/list" | grep -q '"result"' && break
    done
    ```
@@ -95,11 +104,11 @@ A first `1` means locked. A `0` means the manager is open: either step 3 left it
    ```bash
    SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
      "sudo sed -i 's/^list_db = True$/list_db = False/' /etc/odoo/odoo.conf"
-   SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
-     'grep -q odoo /proc/1/cmdline && sudo kill -HUP 1'
-   for i in $(seq 1 30); do
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh
+   end=$((SECONDS + 60))
+   while [ "$SECONDS" -lt "$end" ]; do
      sleep 2
-     curl -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
+     curl --max-time 5 -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
        "http://${ODOO_HOST}:8069/web/database/list" | grep -q '"error"' && break
    done
    ```

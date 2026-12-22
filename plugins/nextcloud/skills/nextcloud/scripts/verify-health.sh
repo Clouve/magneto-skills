@@ -25,10 +25,17 @@
 #   version (o)        OK, with the versionstring.
 #   http_status        GET /status.php over HTTP to NEXTCLOUD_HOST with the public Host header (the host of
 #                      NEXTCLOUD_URL). 200 with "installed":true is OK. 400 is FAIL: the host is not in
-#                      trusted_domains. Anything else is FAIL, with the code.
+#                      trusted_domains. Anything else is FAIL, with the code. From 5.0.3, while the start is
+#                      stopped for Clouve support or a first install runs, the image's stand-in answers instead
+#                      of Nextcloud: status.php gets 200 and its page, "Nextcloud needs Clouve support" or
+#                      "Nextcloud is being set up", where Nextcloud answers JSON. Being set up is WARN, and says so. Stopped is
+#                      FAIL: "Nextcloud is stopped, not starting: <reason>", with the reason read from the stop
+#                      note, /var/www/html/.clouve-state/needs-attention (root's; `sudo -n cat` over ssh, which
+#                      never changes or removes it), and how to read it when it can't be read here.
 #   http_login_page    GET /login, same Host. 200 is OK, else FAIL. The one exception: a 503 while status.php
 #                      says maintenance mode is on is WARN, since Nextcloud answers every page but status.php
-#                      with 503 then, and the maintenance check already warns about it.
+#                      with 503 then, and the maintenance check already warns about it. Not run (WARN) while
+#                      the stand-in answers.
 #   database_tcp       mysql SELECT 1 over TCP to NEXTCLOUD_DB_HOST, TLS off, and no option files (--no-defaults:
 #                      a password= in ~/.my.cnf would beat MYSQL_PWD): 1 is OK, else FAIL.
 #   ssh_database       `true` over ssh to the database container: OK, else WARN (only diagnostics need it).
@@ -42,7 +49,7 @@
 #   cron_last_run (o)  the container's clock minus occ's core lastcron: up to 900 s is OK, up to 3600 s WARN,
 #                      more is FAIL. A key that was never stored (or is empty or 0) is FAIL, never ran.
 #   background_jobs_mode (o)  core backgroundjobs_mode: cron is OK, else WARN.
-#   setup_checks (o)   `occ setupchecks --output=json`, under timeout 180: any error or warning is WARN, with
+#   setup_checks (o)   `occ setupchecks --output=json`, under timeout 75: any error or warning is WARN, with
 #                      the names of up to 8 of them and then +N more. Otherwise OK, with the info count.
 #                      Skipped (WARN) in maintenance mode and with an upgrade pending: occ then loads no apps
 #                      and the checks call the site, which answers 503. occ exits 1 whenever a result is not
@@ -55,9 +62,11 @@
 #
 # A check that can't be made is never reported OK. It is a WARN that says it could not check, with the reason,
 # except where the failing probe is the finding itself (the two pages, the database, Valkey): that is a FAIL.
-# Every occ.sh, ssh and mysql call runs under `timeout -k 5` (60 s, setupchecks 180 s, mysql 30 s): a command that
+# Every occ.sh, ssh and mysql call runs under `timeout -k 5` (60 s, setupchecks 75 s, mysql 30 s): a command that
 # ignores TERM is killed 5 seconds later, and timeout then exits 137, which counts as a timeout too. curl runs
-# under -m. So the report always ends. occ.sh and every ssh call here use the options in lib/nextcloud-ssh.sh:
+# under -m. So the report always ends, and within about 100 s: each of those calls gets its own limit or what is
+# left of the run's 100 s, whichever is less, and with under 5 s left it doesn't run and its check says so. The AI
+# Assistant's Bash tool stops a command at 2 minutes, and a stopped run gives no report (F-KIT-14). occ.sh and every ssh call here use the options in lib/nextcloud-ssh.sh:
 # the host keys of the containers change at every start, so no known_hosts file is kept.
 #
 # Env vars read:
@@ -242,13 +251,29 @@ scalar_of() {
     printf '%s' "${found}"
 }
 
-# occ_run SECONDS ARGS...: occ.sh under timeout -k 5. Leaves the exit code in occ_rc, stdout in occ_out, the value a config
+# The run's 100 s (see the top). limit_for SECONDS: SECONDS, or what is left of them less the 5 s timeout -k can add,
+# whichever is less; 0 when under 5 s would be left. timeout_words LIMIT: what a check says when its call timed out.
+run_deadline=$((SECONDS + 100))
+limit_for() {
+    local left=$((run_deadline - SECONDS - 5))
+    if [ "${left}" -lt 5 ]; then echo 0; elif [ "${left}" -lt "$1" ]; then echo "${left}"; else echo "$1"; fi
+}
+timeout_words() {
+    if [ "$1" -eq 0 ]; then echo "not run: the script's 100 s were spent"; else echo "timed out after $1 s"; fi
+}
+
+# occ_run SECONDS ARGS...: occ.sh under timeout -k 5, for SECONDS or what is left of the run's 100 s (occ_limit; 0: not
+# run, exit 124). Leaves the exit code in occ_rc, stdout in occ_out, the value a config
 # read printed in occ_val, and stderr, without occ's notices, in occ_err. CLOUVE_OPS_PASSWORD goes to occ.sh in its
 # environment, so it doesn't ask clv-secret again.
 occ_run() {
-    local limit="$1"
+    occ_limit="$(limit_for "$1")"
     shift
-    occ_out="$(CLOUVE_OPS_PASSWORD="${CLOUVE_OPS_PASSWORD}" timeout -k 5 "${limit}" "${script_dir}/occ.sh" "$@" 2> "${work_dir}/occ.err")"
+    if [ "${occ_limit}" -eq 0 ]; then
+        occ_out="" occ_rc=124 occ_err="" occ_val=""
+        return
+    fi
+    occ_out="$(CLOUVE_OPS_PASSWORD="${CLOUVE_OPS_PASSWORD}" timeout -k 5 "${occ_limit}" "${script_dir}/occ.sh" "$@" 2> "${work_dir}/occ.err")"
     occ_rc=$?
     occ_err="$(without_notices "$(< "${work_dir}/occ.err")")"
     occ_val="$(scalar_of "${occ_out}")"
@@ -257,10 +282,16 @@ occ_run() {
 # occ_key_unset: the last occ_run was a config:*:get of a key that is not stored (exit 1, no value, no error)
 occ_key_unset() { [ "${occ_rc}" -eq 1 ] && [ -z "${occ_val}" ] && [ -z "${occ_err}" ]; }
 
-# ssh_run HOST COMMAND: COMMAND on clouve-ops@HOST under timeout -k 5 60, stdin closed. Leaves the exit code in ssh_rc,
+# ssh_run HOST COMMAND: COMMAND on clouve-ops@HOST under timeout -k 5 60 (or what is left of the run's 100 s: ssh_limit;
+# 0: not run, exit 124), stdin closed. Leaves the exit code in ssh_rc,
 # stdout in ssh_out and stderr in ssh_err. SSHPASS is set on the sshpass command only.
 ssh_run() {
-    ssh_out="$(SSHPASS="${CLOUVE_OPS_PASSWORD}" timeout -k 5 60 sshpass -e ssh -n "${ssh_opts[@]}" "clouve-ops@$1" "$2" 2> "${work_dir}/ssh.err")"
+    ssh_limit="$(limit_for 60)"
+    if [ "${ssh_limit}" -eq 0 ]; then
+        ssh_out="" ssh_rc=124 ssh_err="not run: the script's 100 s were spent"
+        return
+    fi
+    ssh_out="$(SSHPASS="${CLOUVE_OPS_PASSWORD}" timeout -k 5 "${ssh_limit}" sshpass -e ssh -n "${ssh_opts[@]}" "clouve-ops@$1" "$2" 2> "${work_dir}/ssh.err")"
     ssh_rc=$?
     ssh_err="$(< "${work_dir}/ssh.err")"
 }
@@ -292,7 +323,10 @@ curl_reason() {
 # --noproxy '*' keeps a proxy variable out, so nothing but this request is made, and to this host. Leaves the status
 # in http_code (000 when nothing answered) and curl's exit code in http_rc.
 http_get() {
-    http_code="$(curl -q -s -m 15 --noproxy '*' -o "$2" -w '%{http_code}' -H "Host: ${public_host}" "http://${NEXTCLOUD_HOST}$1")"
+    local m
+    m="$(limit_for 15)"
+    [ "${m}" -gt 0 ] || m=1
+    http_code="$(curl -q -s -m "${m}" --noproxy '*' -o "$2" -w '%{http_code}' -H "Host: ${public_host}" "http://${NEXTCLOUD_HOST}$1")"
     http_rc=$?
     [[ "${http_code}" =~ ^[0-9]{3}$ ]] || http_code=000
 }
@@ -336,7 +370,7 @@ status_json=""
 occ_run 60 status --output=json
 status_line="$(last_json_line "${occ_out}")"
 if timed_out "${occ_rc}"; then
-    check ssh_nextcloud FAIL "occ status gave no answer in 60 s; the checks that need the container were skipped"
+    check ssh_nextcloud FAIL "occ status gave no answer in ${occ_limit} s; the checks that need the container were skipped"
 elif [[ "${occ_err}" == *'[nextcloud/occ] could not reach'* ]]; then
     reason="could not reach clouve-ops@${NEXTCLOUD_HOST}"
     ssh_said="$(grep -v '^\[nextcloud/occ\]' <<< "${occ_err}" | head -n 1)"
@@ -389,6 +423,32 @@ fi
 # ---------------------------------------------------------------------------
 site_maintenance=""
 http_get /status.php "${work_dir}/status.json"
+# The stand-in answers status.php with its page, never JSON: its title tells which page it is.
+standin=""
+if [ "${http_code}" = 200 ] && ! jq -e 'type == "object"' "${work_dir}/status.json" > /dev/null 2>&1; then
+    if grep -qF 'Nextcloud is being set up' "${work_dir}/status.json" 2> /dev/null; then
+        standin=setup
+    elif grep -qF 'Nextcloud needs Clouve support' "${work_dir}/status.json" 2> /dev/null; then
+        standin=stopped
+    fi
+fi
+if [ "${standin}" = setup ]; then
+    check http_status WARN "Nextcloud is being set up: its first install is running, and a stand-in answers until it ends"
+elif [ "${standin}" = stopped ]; then
+    ssh_run "${NEXTCLOUD_HOST}" 'sudo -n cat /var/www/html/.clouve-state/needs-attention'
+    reason=""
+    if [ "${ssh_rc}" -eq 0 ]; then
+        while IFS= read -r line; do
+            case "${line}" in reason=*) reason="${line#reason=}"; break ;; esac
+        done <<< "${ssh_out}"
+    fi
+    reason="${reason//[$'\001'-$'\037'$'\177']/}"
+    if [ -n "${reason}" ]; then
+        check http_status FAIL "Nextcloud is stopped, not starting: ${reason:0:1000}"
+    else
+        check http_status FAIL "Nextcloud is stopped, not starting: a stand-in answers for it, and its note couldn't be read here. Read it with 'sudo cat /var/www/html/.clouve-state/needs-attention' over the clouve-ops channel"
+    fi
+else
 case "${http_code}" in
     200)
         if jq -e '.installed == true' "${work_dir}/status.json" > /dev/null 2>&1; then
@@ -403,8 +463,12 @@ case "${http_code}" in
     500) check http_status FAIL "500 (Nextcloud could not finish the request; the database may be down)" ;;
     *) check http_status FAIL "${http_code}" ;;
 esac
+fi
 
 http_get /login /dev/null
+if [ -n "${standin}" ]; then
+    check http_login_page WARN "not run: a stand-in answers instead of Nextcloud"
+else
 case "${http_code}" in
     200) check http_login_page OK "200" ;;
     503)
@@ -418,6 +482,7 @@ case "${http_code}" in
     000) check http_login_page FAIL "no response ($(curl_reason "${http_rc}"))" ;;
     *) check http_login_page FAIL "${http_code}" ;;
 esac
+fi
 
 # ---------------------------------------------------------------------------
 # 3. The database over TCP, and ssh to its container
@@ -428,7 +493,9 @@ esac
 mysql_help="$(mysql --no-defaults --help 2> /dev/null)"
 mysql_tls=--skip-ssl
 if grep -qE -- '^[[:space:]]*--ssl-mode([=[:space:]]|$)' <<< "${mysql_help}"; then mysql_tls=--ssl-mode=DISABLED; fi
-db_out="$(MYSQL_PWD="${NEXTCLOUD_DB_PASSWORD}" timeout -k 5 30 mysql --no-defaults -h "${NEXTCLOUD_DB_HOST}" -u "${NEXTCLOUD_DB_USER}" "${NEXTCLOUD_DB_NAME}" "${mysql_tls}" --connect-timeout=5 -N -e 'SELECT 1' 2> "${work_dir}/mysql.err")"
+db_limit="$(limit_for 30)"
+[ "${db_limit}" -gt 0 ] || db_limit=1
+db_out="$(MYSQL_PWD="${NEXTCLOUD_DB_PASSWORD}" timeout -k 5 "${db_limit}" mysql --no-defaults -h "${NEXTCLOUD_DB_HOST}" -u "${NEXTCLOUD_DB_USER}" "${NEXTCLOUD_DB_NAME}" "${mysql_tls}" --connect-timeout=5 -N -e 'SELECT 1' 2> "${work_dir}/mysql.err")"
 db_rc=$?
 db_err="$(< "${work_dir}/mysql.err")"
 db_out="${db_out//[[:space:]]/}"
@@ -436,7 +503,7 @@ db_out="${db_out//[[:space:]]/}"
 db_error="$(grep -m 1 -E '^ERROR' <<< "${db_err}")"
 [ -n "${db_error}" ] || db_error="$(why "${db_out}" "${db_err}")"
 if timed_out "${db_rc}"; then
-    check database_tcp FAIL "timed out after 30 s"
+    check database_tcp FAIL "timed out after ${db_limit} s"
 elif [ "${db_rc}" -ne 0 ]; then
     check database_tcp FAIL "$(why "" "${db_error}")"
 elif [ "${db_out}" = 1 ]; then
@@ -494,7 +561,7 @@ if [ "${ssh_up}" -eq 1 ]; then
     if [ "${ssh_rc}" -eq 0 ] && [ "$(last_line "${ssh_out}")" = PONG ]; then
         check valkey OK "PONG"
     elif timed_out "${ssh_rc}"; then
-        check valkey FAIL "no PONG: timed out after 60 s"
+        check valkey FAIL "no PONG: $(timeout_words "${ssh_limit}")"
     else
         check valkey FAIL "no PONG: $(why "${ssh_out}" "${ssh_err}")"
     fi
@@ -507,7 +574,7 @@ if [ "${nc_up}" -eq 1 ]; then
     occ_run 60 config:app:get core lastcron
     last_cron="${occ_val}"
     if timed_out "${occ_rc}"; then
-        check cron_last_run WARN "timed out after 60 s"
+        check cron_last_run WARN "$(timeout_words "${occ_limit}")"
     elif occ_key_unset || { [ "${occ_rc}" -eq 0 ] && { [ -z "${last_cron}" ] || [[ "${last_cron}" =~ ^0+$ ]]; }; }; then
         check cron_last_run FAIL "never ran (cron runs every 300 s; the first run comes within 5 minutes of the install)"
     elif [ "${occ_rc}" -ne 0 ]; then
@@ -538,7 +605,7 @@ if [ "${nc_up}" -eq 1 ]; then
     occ_run 60 config:app:get core backgroundjobs_mode
     bg_mode="${occ_val}"
     if timed_out "${occ_rc}"; then
-        check background_jobs_mode WARN "timed out after 60 s"
+        check background_jobs_mode WARN "$(timeout_words "${occ_limit}")"
     elif occ_key_unset || { [ "${occ_rc}" -eq 0 ] && [ -z "${bg_mode}" ]; }; then
         check background_jobs_mode WARN "not set, expected cron"
     elif [ "${occ_rc}" -ne 0 ]; then
@@ -559,10 +626,10 @@ if [ "${nc_up}" -eq 1 ]; then
     elif [ "${st_upgrade}" = true ]; then
         check setup_checks WARN "skipped, an upgrade is pending (occ loads no apps and the checks call the site)"
     else
-        occ_run 180 setupchecks --output=json
+        occ_run 75 setupchecks --output=json
         sc_json="$(last_json_line "${occ_out}")"
         if timed_out "${occ_rc}"; then
-            check setup_checks WARN "timed out after 180 s"
+            check setup_checks WARN "$(timeout_words "${occ_limit}"); to see them, run occ.sh setupchecks with a Bash timeout of 5 minutes"
         elif [ -z "${sc_json}" ] || ! jq -e 'type == "object"' > /dev/null 2>&1 <<< "${sc_json}"; then
             check setup_checks WARN "could not read the answer (exit ${occ_rc}): $(why "${occ_out}" "${occ_err}")"
         else
@@ -607,7 +674,7 @@ if [ "${nc_up}" -eq 1 ]; then
     occ_run 60 config:system:get overwrite.cli.url
     url_value="${occ_val}"
     if timed_out "${occ_rc}"; then
-        check url_setting WARN "timed out after 60 s"
+        check url_setting WARN "$(timeout_words "${occ_limit}")"
     elif occ_key_unset; then
         check url_setting WARN "overwrite.cli.url is not set (NEXTCLOUD_URL is ${NEXTCLOUD_URL}); it is set when the container next starts"
     elif [ "${occ_rc}" -ne 0 ]; then

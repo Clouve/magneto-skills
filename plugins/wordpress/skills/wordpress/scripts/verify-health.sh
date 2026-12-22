@@ -16,9 +16,16 @@
 #
 # Read-only: this script does not change anything.
 #
-# Why this matters on the Clouve-packaged shape: the installer entrypoint
-# runs `set +e`, so a half-failed install still execs Apache — a "running"
-# pod does not mean a healthy install (see ../SKILL.md).
+# Why this matters on the Clouve-packaged shape: a "running" pod does not
+# mean a healthy install (see ../SKILL.md). From 5.0.3, while the start is
+# stopped for Clouve support or a first install runs, a stand-in answers on
+# port 80 instead of WordPress: 200 on /, with the header
+# X-Clouve-Standin: wordpress and the page "WordPress needs Clouve support"
+# or "WordPress is being set up". The front-page check reads both and says
+# which. For a stop it reads the reason from the stop note,
+# /var/www/html/.clouve-state/needs-attention (root's, read with sudo over the
+# clouve-ops channel when CLOUVE_OPS_PASSWORD is there), and never changes or
+# removes the note.
 #
 # Env vars read (names vary per deployment — discover with
 # `compgen -e | grep -iE 'wordpress|mysql|maria|host'` if defaults don't resolve;
@@ -32,16 +39,17 @@
 #   WORDPRESS_TABLE_PREFIX   — table prefix (default: wp_)
 #   WORDPRESS_SITE_URL       — if set (Clouve-packaged shape), compared
 #                              against the DB siteurl
+#   CLOUVE_OPS_PASSWORD      — only to read a stop's note (never printed;
+#                              loaded with clv-secret when unset)
 #
 # Exit codes:
 #   0 — all green
 #   1 — required env missing
 #   2 — at least one check returned WARN
 #   3 — at least one check returned FAIL
+#   64 — an argument it doesn't take; nothing was done
 
 set -uo pipefail
-
-: "${WORDPRESS_DB_PASSWORD:=$(clv-secret WORDPRESS_DB_PASSWORD)}"
 
 usage() {
     cat <<EOF
@@ -52,9 +60,14 @@ Read-only; TCP/HTTP only; does not mutate state.
 EOF
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    usage; exit 0
-fi
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) echo "ERROR: this script takes no arguments; nothing was done" >&2; usage >&2; exit 64 ;;
+esac
+
+: "${WORDPRESS_DB_PASSWORD:=$(clv-secret WORDPRESS_DB_PASSWORD)}"
+: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 : "${WORDPRESS_DB_HOST:?WORDPRESS_DB_HOST not set — run: compgen -e | grep -iE 'wordpress|mysql|maria|host'}"
 : "${WORDPRESS_DB_PASSWORD:?WORDPRESS_DB_PASSWORD not set}"
@@ -100,13 +113,39 @@ mysql_q() {
         -sN --connect-timeout=5 -e "$1" 2>"${2:-/dev/null}"
 }
 
-# --- 1. [HTTP] Front page: status + which page it actually is.
+# --- 1. [HTTP] Front page: status + which page it actually is, and the stand-in.
 body="${tmp}/body"
-probe=$(curl -s -o "${body}" -w '%{http_code} %{redirect_url}' --max-time 10 \
+probe=$(curl -s -D "${tmp}/headers" -o "${body}" -w '%{http_code} %{redirect_url}' --max-time 10 \
     "http://${WORDPRESS_HOST}/" || echo "000 ")
 http_code="${probe%% *}"
 redirect_url="${probe#* }"
+standin=""
+if grep -qiE '^X-Clouve-Standin:' "${tmp}/headers" 2>/dev/null; then
+    if grep -qF 'is being set up' "${body}" 2>/dev/null; then standin=setup; else standin=stopped; fi
+fi
 
+if [[ "${standin}" == setup ]]; then
+    check "http_front_page" "WARN" "WordPress is being set up: its first install is running, and a stand-in answers until it ends"
+elif [[ "${standin}" == stopped ]]; then
+    ops_pw="${CLOUVE_OPS_PASSWORD:-}"
+    note=""
+    if [[ -n "${ops_pw}" ]] && command -v sshpass > /dev/null 2>&1; then
+        note=$(SSHPASS="${ops_pw}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null \
+            -o BatchMode=no -o ConnectTimeout=10 "clouve-ops@${WORDPRESS_HOST}" \
+            'sudo -n cat /var/www/html/.clouve-state/needs-attention' < /dev/null 2>/dev/null)
+    fi
+    unset ops_pw
+    reason=""
+    while IFS= read -r line; do
+        case "${line}" in reason=*) reason="${line#reason=}"; break ;; esac
+    done <<< "${note}"
+    reason="${reason//[$'\001'-$'\037'$'\177']/}"
+    if [[ -n "${reason}" ]]; then
+        check "http_front_page" "FAIL" "WordPress is stopped, not starting: ${reason:0:1000}"
+    else
+        check "http_front_page" "FAIL" "WordPress is stopped, not starting: a stand-in answers for it, and its note couldn't be read here. Read it with 'sudo cat /var/www/html/.clouve-state/needs-attention' over the clouve-ops channel"
+    fi
+else
 case "${http_code}" in
     200)
         if grep -qiE 'wp-admin/install\.php|WordPress[^<]*Installation' "${body}"; then
@@ -139,6 +178,7 @@ case "${http_code}" in
         check "http_front_page" "FAIL" "${http_code}"
         ;;
 esac
+fi
 
 # --- 2. [TCP-mysql] Connectivity + engine version. The packaged shape pins
 #     mariadb:12.3, but a developer's compose picks its own engine, so the
@@ -153,6 +193,13 @@ else
     check "db_connect" "OK" "SELECT 1 ok, engine=${engine}"
 fi
 
+# While the first install runs (the set-up stand-in answers), its tables are still being written: checks 3 to 6
+# would read the half-made site as broken, so they don't run, and each says so.
+if [[ "${standin}" == setup ]]; then
+    for c in install_state db_version code_version_hint cron_staleness active_plugins; do
+        check "${c}" "WARN" "not checked: the first install is running"
+    done
+else
 # --- 3. [TCP-mysql] Install state. Install state IS the options table on
 #     these deployments (no marker file): if ${P}options is missing or empty,
 #     WordPress is not installed — matching what the packaged entrypoint
@@ -233,6 +280,7 @@ else
     else
         check "active_plugins" "WARN" "unparseable serialized value — inspect, do not edit"
     fi
+fi
 fi
 
 # --- Output

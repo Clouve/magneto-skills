@@ -37,13 +37,13 @@ Any other file at the top of `/var/www/html` is deleted by the next upgrade, whi
 
 ## Processes
 
-- Apache is PID 1. The image's start-up script installs or upgrades first and becomes Apache as its last step. So "PID 1 is Apache" means the start-up has finished, and until then every script answers 75. A start-up can also stop short of Apache and wait ([The waiting container](#the-waiting-container)).
+- Apache is the container's main process. The image's start-up script installs or upgrades first and becomes Apache as its last step. The start-up is PID 1, or the child of tini when tini is PID 1, and Apache takes its place. So "Apache serves" (PID 1 is `apache2`, or PID 1 is tini and a process of root's named `apache2` has PID 1 as its parent) means the start-up has finished, and until then every script answers 75. A start-up can also stop short of Apache and wait ([The waiting container](#the-waiting-container)).
 - The scheduler loop runs `bin/console schedulers:run` once a minute as `www-data`. It runs no job while the scheduler is held: the hold file `scheduler-held` is there, or the image's own scheduler setting is not on ([scheduler-and-worker.md](scheduler-and-worker.md#the-held-scheduler)).
 - The Messenger worker runs `bin/console messenger:consume internal-async` as `www-data`, capped at 256 MB, and is started again when it ends. SuiteCRM 8.10 needs it for its background tasks.
 - Neither loop runs while a restore marker is there, while Clouve staff's pause file `loops-paused` is there, or while the state folder is not root's.
 - The `clouve-ops` sshd answers during an install and an upgrade too, and while the container waits, which is why `verify-health.sh` and `upgrade-state.sh` work then.
 
-Because Apache is PID 1, stopping or restarting it by hand stops the container. The assistant never does that. A restart is a request to Clouve support.
+Because Apache is the container's main process, stopping or restarting it by hand stops the container. The assistant never does that. A restart is a request to Clouve support.
 
 ## What the image does at every start
 
@@ -76,6 +76,7 @@ Everything else under `/var/www/html` belongs to `www-data`, `tmp/` included, so
 | In the folder | Meaning | What the skill does |
 |---|---|---|
 | An install stamp (`/var/www/html/.clouve-install-in-progress`, at the top of the volume, not in this folder) | A new install is running, or was cut off | Every script answers 75. The next start cleans up and installs again |
+| `installed`, `installing` and `last-good` (from 5.0.3) | The image's record of the site: its first install finished, one is under way or was cut off, and the last start that found the site installed (UTC). With `installed` there the image never installs on the volume again | Nothing. Never remove or change them: without the record a start can stop, or take a used volume for a new one |
 | `state`, the upgrade's state file, with a phase (and a step, the versions, the build, the number of tries and the reason of a failure) | `backup`, `upgrade` or `restore`: an upgrade is under way. `as-is`: Clouve staff are finishing an upgrade by hand. `failed`: the last upgrade failed and the old version was put back | 75 for the first four. `failed` is not busy: the old version runs and can be worked on |
 | `upgrade-failed` | The image's own note on a failed upgrade, with the reason | `upgrade-state.sh` prints its first lines |
 | `upgrade-console.log` | What SuiteCRM's two upgrade commands printed, each run under its own heading | No script reads it. It is root's, and the image's note on a failed upgrade points Clouve's staff at it |
@@ -92,10 +93,10 @@ Two folders of the skill sit next to the state folder: `tmp/clouve-skill-backups
 
 ### The waiting container
 
-A start-up that must not go on does not stop the container. It keeps a stand-in page and the `clouve-ops` sshd up, and waits. PID 1 is then the image's start-up script and not Apache, every address but the front page answers 503, and the scripts answer 75. The start-up looks again every few seconds and goes on by itself once the cause is gone. There are two cases, and `upgrade-state.sh` and the `start-up` line of `verify-health.sh` say which one it is:
+A start-up that must not go on does not stop the container. It keeps a stand-in page and the `clouve-ops` sshd up, and waits. The container then runs the image's start-up script and not Apache, every address but the front page answers 503, and the scripts answer 75. The start-up looks again every few seconds and goes on by itself once the cause is gone. There are two cases, and `upgrade-state.sh` and the `start-up` line of `verify-health.sh` say which one it is:
 
 - A restore was cut off and the container restarted. The restore marker is there, and the page says "SuiteCRM is being restored". `restore.sh` still runs in this state. Run the restore again, and the container finishes its start by itself once the marker is gone ([playbooks/restore-from-backup.md](../playbooks/restore-from-backup.md)).
-- The image found a site that it must not start as it is: one between two versions with no backup it trusts, a damaged upgrade backup, upload folders that are gone, or a database without SuiteCRM's tables. The page says "SuiteCRM needs attention". What the image found is in its note `tmp/clouve-backup/needs-attention`, which `upgrade-state.sh` and `verify-health.sh` show, and in the container's log, in the line that starts with `[clouve-upgrade] FAILED suitecrm`, for Clouve support. The way out is Clouve support, and their runbook's heading for it is "The container waits and the page says "SuiteCRM needs attention"" ([troubleshooting.md](troubleshooting.md#when-it-is-clouve-supports-step)). Leave the state folder and every backup as they are.
+- The image found a site that it must not start as it is: one between two versions with no backup it trusts, a damaged upgrade backup, upload folders that are gone, or a database without SuiteCRM's tables. From 5.0.3 the image also stops here when SuiteCRM's files or the whole site are gone from a volume that had one, when a first install ran past its time limit, and when a new deployment has no admin password in its settings. It never installs over a volume that held a site. The page says "SuiteCRM needs attention". What the image found is in its note `tmp/clouve-backup/needs-attention`, which `upgrade-state.sh` and `verify-health.sh` show, and in the container's log, in the line that starts with `[clouve-upgrade] FAILED suitecrm` or `[clouve-start] STOPPED suitecrm:`, for Clouve support. The way out is Clouve support, and their runbook's heading for it is "The container waits and the page says "SuiteCRM needs attention"" ([troubleshooting.md](troubleshooting.md#when-it-is-clouve-supports-step)). Leave the state folder and every backup as they are.
 
 During an install or an upgrade the page says "SuiteCRM is starting". That is a start-up still at work, and it ends by itself.
 

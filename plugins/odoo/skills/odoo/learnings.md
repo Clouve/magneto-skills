@@ -61,7 +61,7 @@ The Odoo filestore lives at `/var/lib/odoo/filestore/<dbname>/` — a **per-data
 **Category:** gotcha
 **Origin:** Authoring the safe-data-fix playbook.
 
-`odoo shell` calls `cr.rollback()` both before and after the REPL session (`cli/shell.py:147-149`). Any write made in the shell — ORM field assignment, `.write()`, `.create()`, `.unlink()` — is silently rolled back on exit unless you explicitly call `env.cr.commit()` inside the session. This is intentional safety behaviour, but it means a "successful" shell session may have committed nothing. Always verify with a re-read or a SELECT after committing. See [reference/shell-access.md](reference/shell-access.md#transaction-safety).
+`odoo shell` calls `cr.rollback()` both before and after the REPL session (`cli/shell.py:147-149`). Any write made in the shell — ORM field assignment, `.write()`, `.create()`, `.unlink()` — is silently rolled back on exit unless you explicitly call `env.cr.commit()` inside the session. This is intentional safety behaviour, but it means a "successful" shell session may have committed nothing. Always verify with a re-read or a SELECT after committing. See [reference/shell-access.md](reference/shell-access.md#transaction-safety-clishellpy-lines-147149).
 
 ---
 
@@ -115,7 +115,7 @@ The Odoo container has no copy of `scripts/backup.sh`: pipe the skill's own copy
 **Category:** correction
 **Origin:** Same shoot: the install playbook asked for pod restarts the agent can't do.
 
-`grep -q odoo /proc/1/cmdline && sudo kill -HUP 1` makes Odoo re-execute itself in its container. Module installs and upgrades run while it serves. See [reference/stack-and-runtime.md](reference/stack-and-runtime.md#restarting-odoo) and [playbooks/install-or-upgrade-module.md](playbooks/install-or-upgrade-module.md).
+`scripts/restart.sh` makes Odoo re-execute itself in its container (`SIGHUP`), and restarts nothing while a stand-in answers (2026-12-22, D503-1346): never send the signal by hand. Module installs and upgrades run while it serves. See [reference/stack-and-runtime.md](reference/stack-and-runtime.md#restarting-odoo) and [playbooks/install-or-upgrade-module.md](playbooks/install-or-upgrade-module.md).
 
 ---
 
@@ -133,7 +133,7 @@ An `odoo` command run with `sudo` over the clouve-ops channel needs its config (
 **Category:** env-quirk
 **Origin:** Odoo logged "invalid addons directory '/mnt/extra-addons'" on every command.
 
-The image writes `addons_path = ...,/mnt/extra-addons*`. Odoo skips the folder quietly while it holds no module and loads it at the next start once one is there, so restart Odoo (`SIGHUP`) after adding the first module. Images built before 2026-10-20 list the plain path and log that warning while the folder is empty; it is harmless. See [reference/configuration.md](reference/configuration.md#this-images-conf-template).
+The image writes `addons_path = ...,/mnt/extra-addons*`. Odoo skips the folder quietly while it holds no module and loads it at the next start once one is there, so restart Odoo (`scripts/restart.sh`) after adding the first module. Images built before 2026-10-20 list the plain path and log that warning while the folder is empty; it is harmless. See [reference/configuration.md](reference/configuration.md#this-images-conf-template).
 
 ---
 
