@@ -38,7 +38,7 @@ docker run
      ├─ update-config.sh
      │    ├─ put $DB_{HOST,NAME,USER,PASSWORD} in config.php
      │    └─ UPDATE gibbonSetting SET value=$GIBBON_URL WHERE name='absoluteURL'
-     ├─ Render /etc/cron.d/gibbon-cron from $GIBBON_CRON_INTERVAL
+     ├─ Write /etc/cron.d/gibbon-cron
      ├─ service cron start
      └─ exec apache2-foreground
 ```
@@ -98,4 +98,4 @@ If any of these disagree with each other, something went wrong in the boot flow.
 
 Default locale is `en_US` (hard-coded in `auto.php`). Available locales live in the `gibboni18n` table; each has `installed` and `active` flags. Adding a new language = downloading a `.po` bundle (Gibbon has an in-UI "Manage Languages → Install" flow that fetches from the `i18n` service) and toggling the flag.
 
-Timezone, country, and currency are post-install settings stored in `gibbonSetting` (scope `System`). Changing them after install does not touch any data — safe. Changing the timezone affects how cron jobs compute "today" for daily emails, so do it at a quiet hour.
+Timezone, country, and currency are post-install settings stored in `gibbonSetting` (scope `System`). Changing them after install does not touch any data — safe. The attendance, the timetable and the scheduled mail follow the time zone. From release 5.0.4 the launch form asks for it (`GIBBON_TIMEZONE`, filled in with the browser's own), and only a new site takes it from there. Before that every new site got `America/Los_Angeles`. If the school is somewhere else, an administrator changes it in Gibbon under Admin, System Admin, System Settings. Nobody gets a second mail that day ([../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md#the-time-zone)).

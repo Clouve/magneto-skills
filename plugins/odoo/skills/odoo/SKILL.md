@@ -2,7 +2,7 @@
 name: odoo
 description: 'Safely operate an Odoo 19.0 ERP install — install/upgrade modules, filestore-aware backups and restores, prod→staging neutralization, database-manager hardening, and diagnosing module/upgrade failures — without corrupting accounting or framework data. Use when the user is running the Clouve Odoo app, mentions "Odoo", `odoo-bin`, `odoo.conf`, the master password, `account.move`, `ir_model_data`, `ir.config_parameter`, the filestore, or `/web/database/manager`. Do not use for generic Python/PostgreSQL/Linux questions that are not tied to an Odoo instance.'
 type: devops
-version: 0.1.9
+version: 0.1.10
 authoredAgainst: odoo 19.0
 ---
 
@@ -85,7 +85,8 @@ Use this skill when the user is working with the Clouve Odoo app, when they ment
 - [playbooks/recover-stuck-module-state.md](playbooks/recover-stuck-module-state.md) — diagnose `to install`/`to upgrade`/`to remove` stuck states; `button_reset_state()` / `reset_modules_state()` recovery; when a restore is the only path.
 - [playbooks/safe-data-fix.md](playbooks/safe-data-fix.md) — using `odoo shell` with `env.cr.commit()` for safe ORM-level data fixes; accounting-table guardrails.
 - [scripts/backup.sh](scripts/backup.sh) — runs inside the Odoo container, piped there over SSH (`sudo bash -s -- <db>`): `odoo db dump` with `ODOO_RC`, then checks the ZIP holds `dump.sql`, `manifest.json` and the filestore.
-- [scripts/restore.sh](scripts/restore.sh) — runs here in the agent container and SSHes to Odoo itself; wraps `odoo-bin db load -n`; guards against overwriting a prod-named DB.
+- [scripts/restore.sh](scripts/restore.sh) — runs here in the agent container and SSHes to Odoo itself; wraps `odoo-bin db load -n`; guards against overwriting a prod-named DB. After a load into the live database it runs `site-address.sh`.
+- [scripts/site-address.sh](scripts/site-address.sh) — runs here in the agent container after a restore into the live database; sets this site's address for Odoo's emails and links again, then restarts Odoo.
 - [scripts/verify-health.sh](scripts/verify-health.sh) — runs here in the agent container; says whether Odoo itself answers, is being set up, or is stopped and why. Read-only.
 - [scripts/restart.sh](scripts/restart.sh) — runs here in the agent container; restarts Odoo in place and waits until it answers; restarts nothing while a stand-in answers.
 - [scripts/check-hash-integrity.sh](scripts/check-hash-integrity.sh) — runs here in the agent container; pipes `env['res.company']._check_hash_integrity()` through `odoo shell`.

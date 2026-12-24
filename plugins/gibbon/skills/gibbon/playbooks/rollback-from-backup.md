@@ -90,7 +90,7 @@ The restore changed files and rows, not code, so nothing needs a restart. When t
 - Find `clouve/installed/<version>` → skip upgrade.
 - Wipe `uploads/cache/`.
 - Run `update-config.sh` → re-sync `$DB_*` into `config.php` and `$GIBBON_URL` into `gibbonSetting.absoluteURL`.
-- Render `/etc/cron.d/gibbon-cron` from current `$GIBBON_CRON_INTERVAL` and start cron.
+- Write `/etc/cron.d/gibbon-cron` and start cron.
 
 Nothing to do from your side. Verify now; the next start doesn't have to come first. One exception: if Gibbon can't reach its database after the restore, the restored `config.php` holds older database settings than the container's (from before a password change, say). The next container start would write the current ones back (`update-config.sh`), but the user has no restart button for the app. Offer to put back the `config.php` that step 3 kept instead: it is the container's own copy from just before the restore, the one step 2 compared by `sha256sum`. That is an edit to `config.php`, so say which file goes back and why, show no line of either copy, and wait for the user's ack:
 
@@ -109,7 +109,7 @@ Follow [reference/backup-restore.md#verify-a-restore](../reference/backup-restor
 - Row counts match pre-backup expectations.
 - Admin login works (ask the user).
 - Home page renders.
-- Cron logs show fresh ticks after a minute or two.
+- Cron runs (`sudo service cron status` in the `gibbon` container), and the scheduled tasks' `status` is what the school expects ([scheduled-tasks.md](scheduled-tasks.md)).
 
 ## Partial restore — when and how
 

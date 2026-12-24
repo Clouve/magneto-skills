@@ -127,12 +127,13 @@ refused 64 "$f" copy a.zip --prod x
 refused 64 "$f" --prod copy a.zip
 goes_on "$f" clv-secret copy a.zip
 goes_on "$f" clv-secret live a.zip --prod
-for f in "$(s odoo verify-health.sh)" "$(s odoo restart.sh)"; do
+for f in "$(s odoo verify-health.sh)" "$(s odoo restart.sh)" "$(s odoo site-address.sh)"; do
     help "$f"
     refused 64 "$f" --all
     refused 64 "$f" --help x
 done
 goes_on "$(s odoo restart.sh)" clv-secret
+goes_on "$(s odoo site-address.sh)" clv-secret
 f="$(s odoo check-hash-integrity.sh)"
 help "$f"
 refused 64 "$f" --all

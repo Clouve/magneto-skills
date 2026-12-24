@@ -13,7 +13,7 @@ Not backed up:
 - Additional modules' code under `modules/`. The core modules come back with the image, but a module the school added (`SELECT name, version FROM gibbonModule WHERE type='Additional'`) exists only on the `gibbondata` volume. A restored database still lists it, so keep each one's source (its release zip) before a risky step, or archive its folder the same way as the files below (`modules/<name>`).
 - The pristine Gibbon package (`/clouve/gibbon/gibbon-$GIBBON_VERSION/`) — rebuilt from the image layer on every container start.
 - `uploads/cache/` — wiped on every container start anyway.
-- `/var/log/gibbon-cron.log`, `/var/log/gibbon-cron.state/` — operational diagnostics, not data.
+- `/var/log/gibbon-cron.log`: diagnostics, not data. The scheduled tasks' records and the school's choices are in `/var/www/html/.clouve-state/`, on the `gibbondata` volume. They are root's, and stay as they are on the site you restore into: don't copy them, or change them by hand.
 
 ## Volume layout in this app
 
@@ -94,7 +94,8 @@ After a restore, before you tell the user "you're good":
 3. **`absoluteURL` matches the tenant's current `$GIBBON_URL`.** Our `update-config.sh` should handle this on next restart; confirm.
 4. **Admin login works.** Ask the user to log in. Don't touch the password yourself.
 5. **HTTP 200 on `/index.php` with no `X-Clouve-Standin` header**, and the home page renders. `curl -sI https://$tenant/index.php`. With that header, a stand-in answers instead of Gibbon: the restored site stopped at its start for Clouve support, as a restore that came back without part of the site (`config.php`, say) does. The restore isn't done. Follow [When a stand-in answers](operations-and-signals.md#when-a-stand-in-answers).
-6. **Cron runs.** After a minute, `/var/log/gibbon-cron.log` should show a fresh tick (or idle ticks suppressed — check `service cron status`).
+6. **Cron runs.** `sudo service cron status` in the `gibbon` container. The log stays quiet until a task's hour.
+7. **The scheduled tasks do what the school expects.** A restored database can bring back an older time zone or older switches for the letters and reminders. Read the runner's `status` with the user ([../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md)). Letters about old behaviour records don't go out after a restore: a letter needs a new record.
 
 ## How often should the tenant back up?
 

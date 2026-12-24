@@ -62,7 +62,7 @@ call. That list is `/dev/null`, so nothing is kept.
 | Read a Gibbon page or hit an API | **TCP `curl http://${GIBBON_HOST}/...`** |
 | Read `/var/log/gibbon-cron.log`, `config.php` or anything else under `/var/www/html` | **SSH into gibbon**, then `sudo tail` / `sudo grep` (never print `config.php`: it holds the database password) |
 | Apache's error log, PHP errors included | Usually not readable from here: see [The Apache error log](#the-apache-error-log) |
-| Run `php /var/www/html/cli/foo.php` (Gibbon CLI scripts) | **SSH into gibbon**, then `sudo php …` |
+| See or change the scheduled tasks (`/var/www/html/cli/`) | **SSH into gibbon**, then `sudo /clouve/gibbon/installer/gibbon-cron.sh …`, by [../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md). Never `php` on a script in `cli/`: it writes to people at once |
 | Reload Apache: `sudo apachectl graceful` | **SSH into gibbon**, and only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running |
 | Inspect or edit `/etc/mysql/conf.d/*.cnf` | **SSH into gibbon-mysql**, then `sudo nano` |
 | Restart `mysqld` | Don't, as a rule. The image has no systemd, and stopping `mysqld` stops the gibbon-mysql container, so Gibbon has no database until it's back. If it's really needed, gate it (user ack), or leave it to Clouve support |

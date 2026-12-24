@@ -50,16 +50,19 @@ Compare to the `$version` in `/var/www/html/version.php`. If file > DB, a migrat
 
 **Fix.** Visit `/update.php` as an admin. It runs `CHANGEDB.php` migrations between the DB version and the file version. If it fails partway, restore from backup and retry.
 
-## 6. Cron is "running" but no emails go out
+## 6. Cron is running, but no emails go out
 
-**Symptoms.** Teachers say they're not getting "you forgot to take attendance" emails. Parents say they're not getting weekly summaries. Library overdue notices silent.
+**Symptoms.** Teachers say they're not getting "you forgot to take attendance" emails. Parents say they're not getting weekly summaries. Nobody hears about overdue library items.
 
-**First check.** Three possible causes, in order:
+**First check.** The possible causes, in order:
 1. **Mailer not configured.** `SELECT value FROM gibbonSetting WHERE scope='System' AND name='enableMailerSMTP'` — if `N`, Gibbon uses PHP's built-in `mail()`, which in a container usually does nothing. The fix is to configure SMTP in System Admin → Email.
-2. **Cron not running.** Ask the user to `service cron status` in the `gibbon` container.
-3. **The specific task's interval hasn't elapsed.** Check `ls -la /var/log/gibbon-cron.state/` — if `attendance_dailyIncompleteEmail.lastrun` is within the last 24h, it has run, and "no email" is a mailer issue, not a cron issue.
+2. **The task waits for the school's yes, or is off.** From release 5.0.4 the library, petty cash and tutor mails go only after a yes, and on a copy of a site every task waits. The runner's `status` says so ([../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md)). Don't turn one on to test this.
+3. **Its hour hasn't come, or the container started after it.** Each task has an hour in Gibbon's own time zone, and `status` shows both. A task whose hour had passed when the container started counts as run that day, and goes the next day.
+4. **The task failed.** `status` shows `failed` with the day, and `/var/log/gibbon-cron.log` has the error.
+5. **The image is from before 5.0.4.** Only the parents' two summaries worked there. An Upgrade fixes the rest.
+6. **Cron isn't running.** `sudo service cron status` in the `gibbon` container, over the `clouve-ops` channel.
 
-**Fix.** Depends on the cause. Mailer is 90% of these.
+**Fix.** Depends on the cause. If `status` shows that the task ran, look at the mail server. Never run a script in `/var/www/html/cli` by hand to make up for a missed mail: people may get it twice.
 
 ## 7. Gibbon's `config.php` is gone, or pages go to the installer
 

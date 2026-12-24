@@ -37,7 +37,7 @@ These keys are set at DB creation (`_default_parameters`, `ir_config_parameter.p
 | `database.secret` | Signs HMAC/CSRF tokens; rotating it **invalidates every active session** and logs out all users |
 | `database.uuid` | Immutable DB identity; used by Odoo Enterprise licensing and telemetry |
 | `database.create_date` | Auditing baseline; should never change |
-| `web.base.url` | Auto-rewrites to the requesting host on the next system-user login **unless** `web.base.url.freeze` is set (`res_users.py:803–810`); hand-editing is immediately overwritten |
+| `web.base.url` | The address in Odoo's emails and links. Clouve's image sets it to the site's address at every start, so a change by hand is lost then. Odoo also sets it at each sign-in by an admin, to the address that sign-in came to, **unless** `web.base.url.freeze` is set; from release 5.0.4 the image sets that too. A restore brings the backup's address, so run `scripts/site-address.sh` after one |
 | `base.login_cooldown_after` | Number of failed logins before cooldown (default 10) |
 | `base.login_cooldown_duration` | Cooldown length in seconds (default 60) |
 

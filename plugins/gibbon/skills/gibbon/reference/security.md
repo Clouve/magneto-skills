@@ -89,7 +89,7 @@ Each of these can be verified/adjusted from Gibbon's admin UI or from `config.ph
 7. **Review the Admin role's permissions** — Gibbon's shipped `Admin` role is broad. If the tenant has multiple admins, consider a narrower role for day-to-day.
 8. **Lock down the `installer/` directory** — not needed at the apache level; Gibbon's own gate on `config.php` covers it. Verify `config.php` is non-empty and syntactically valid.
 9. **2FA for all admin accounts.** The `passwordPolicyTwoFactor` settings control enforcement scope.
-10. **Cron daemon is running.** `service cron status` in the container. Without it, password-reset emails, behaviour letters, and overdue library notices never fire.
+10. **Accounts of people who have left are closed.** Gibbon lets a person whose end date has passed sign in until their status is Left. The scheduled task that sets it waits for the school's yes, and the health check says how many people it is about ([../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md)).
 
 ## What this skill should and should not do regarding security
 

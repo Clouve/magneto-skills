@@ -47,7 +47,7 @@ SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e s
 bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restore.sh <target-db> /tmp/<backup>.zip
 ```
 
-Run it here, in this container: it SSHes to the Odoo container itself (unlike `scripts/backup.sh`, which you pipe in). It loads the ZIP into `<target-db>` neutralized, the safe default for a prod→staging clone (see step 5), then prints `database.is_neutralized`. It refuses to load into the live database name (`${ODOO_DB_NAME}`) unless you add `--prod`, which also skips neutralization, for a real disaster-recovery restore.
+Run it here, in this container: it SSHes to the Odoo container itself (unlike `scripts/backup.sh`, which you pipe in). It loads the ZIP into `<target-db>` neutralized, the safe default for a prod→staging clone (see step 5), then prints `database.is_neutralized`. It refuses to load into the live database name (`${ODOO_DB_NAME}`) unless you add `--prod`, which also skips neutralization, for a real disaster-recovery restore. It then sets this site's address in Odoo again and restarts it (see 4a).
 
 ### 4. Manual fallback — `odoo db load`
 
@@ -79,6 +79,14 @@ A disaster-recovery restore into the live database, keeping its `dbuuid`. (`scri
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
   "sudo ODOO_RC=/etc/odoo/odoo.conf odoo db load -f --move ${ODOO_DB_NAME} /tmp/<backup>.zip"
 ```
+
+Then set this site's address in Odoo again, and restart it:
+
+```bash
+bash /clouve/skills/odoo/plugin/skills/odoo/scripts/site-address.sh
+```
+
+The address in Odoo's emails and links (`web.base.url`) is in the database, so the backup brings its own. That can be another deployment's, or this site's from before its domain changed. Without `--move`, Odoo sets it to `http://localhost:8069`. A backup made on release 5.0.4 or later also has `web.base.url.freeze`, so an admin's sign-in doesn't correct the address. `scripts/restore.sh --prod` runs this step itself.
 
 ### 5. Clone: prod → staging
 

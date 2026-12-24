@@ -160,6 +160,7 @@ case "${prog}" in
       *"name='version'"*)     echo "30.0.01" ;;
       *"name='absoluteURL'"*) echo "https://gibbon.example.test" ;;
       *gibbonSchoolYear*)     echo "1" ;;
+      *gibbonPerson*)         echo "5 3 0" ;;
       *gibbonLog*)            echo "2" ;;
     esac ;;
 esac
@@ -171,6 +172,10 @@ FAKE
   for name in mysql mysqldump mysqladmin curl; do
     ln -s fake "${bin}/${name}"
   done
+  # verify-health.sh asks the gibbon container which scheduled tasks wait: here an image from before 5.0.4, which says
+  # nothing (tests/verify-health-standin.test.sh has the other answers).
+  printf '#!/bin/sh\nexit 0\n' > "${bin}/sshpass"
+  chmod +x "${bin}/sshpass"
 }
 
 # run_script <flavour> <script> — sets $out (stdout+stderr) and $rc
@@ -188,6 +193,7 @@ run_script() {
     GIBBON_DB_USER=gibbon \
     GIBBON_DB_PASSWORD=not-a-real-password \
     GIBBON_DB_NAME=gibbon \
+    CLOUVE_OPS_PASSWORD=not-a-real-password \
     "${BASH}" "${scripts}/${script}" 2>&1)
   rc=$?
 }

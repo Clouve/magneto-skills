@@ -69,9 +69,9 @@ Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemReq
 │   └── installer/                   ← entrypoint.sh, install.sh, upgrade.sh, auto.php, ...
 └── skills/gibbon/plugin/skills/gibbon/  ← THIS skill, staged by the marketplace loader (Magneto Agent container only); login-time symlink at ~/.claude/skills/gibbon
 
-/var/log/gibbon-cron.log             ← our cron wrapper's log
-/var/log/gibbon-cron.state/          ← per-task lastrun timestamps
-/etc/cron.d/gibbon-cron              ← rendered from GIBBON_CRON_INTERVAL at container start
+/var/log/gibbon-cron.log             ← the scheduled tasks' log
+/var/www/html/.clouve-state/         ← root's records on the volume: each scheduled task's last run and choice, a stop's note
+/etc/cron.d/gibbon-cron              ← written at container start
 ```
 
 **Writable paths:** after `upgrade.sh` runs, the whole `/var/www/html` tree is `chown www-data:www-data` + `chmod -R 755`. Hot paths that Apache writes to during normal operation:
@@ -103,7 +103,7 @@ The installer and runtime read these env vars. Declared in `apps/gibbon/clv-dock
 | `GIBBON_CURRENCY` | default `USD $` | same |
 | `GIBBON_AUTOINSTALL` | `1` — drive non-interactive install | `static` |
 | `GIBBON_LOG_LEVEL` | Apache `LogLevel` (`debug`/`info`/`warn`/`error`) | `static` |
-| `GIBBON_CRON_INTERVAL` | crontab expression for the scheduled-tasks tick | `userConfigurable` (default `* * * * *`) |
+| `GIBBON_CRON_INTERVAL` | nothing from release 5.0.4, where each task has its own hour. On an older image, the crontab schedule of `gibbon-cron.sh` | an older site may still have it |
 | `DEMO_DATA` | `Y` or `N` | `static` — always `N` in this app |
 | `ENABLE_MOODLE_INTEGRATION`, `GIBBON_INTEGRATION_SQL_*` | Moodle-view creation | only set by the `education-kit` bundle |
 

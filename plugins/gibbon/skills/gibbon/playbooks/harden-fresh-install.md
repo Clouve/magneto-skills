@@ -83,9 +83,9 @@ SELECT name, value FROM gibbonSetting
 WHERE scope='System' AND name LIKE '%mail%' OR name LIKE '%smtp%';
 ```
 
-### 8. Cron
+### 8. The time zone and the scheduled tasks
 
-See [reference/operations-and-signals.md#the-in-container-cron-daemon](../reference/operations-and-signals.md). Verify with the tenant that scheduled tasks are firing — check `/var/log/gibbon-cron.log` (requires ops, or proxy via `gibbonLog` as described).
+Follow [scheduled-tasks.md](scheduled-tasks.md), step 1. Check with the user that the time zone in Gibbon is the school's. Show them which tasks run by themselves and which wait for their yes. Don't turn any on as part of hardening.
 
 ### 9. File upload limits
 

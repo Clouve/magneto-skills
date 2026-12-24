@@ -2,7 +2,7 @@
 name: gibbon
 description: Safely operate a Gibbon (gibbonedu) school-management install shipped by the Clouve Gibbon app — upgrades, module installs, backups, restores, academic-year rollover, adding people (staff, students, parents), hardening, and diagnosing 500s. Use when the user is running this app, mentions "Gibbon", wants to add a student, teacher or parent to the school, or asks about `config.php`, `gibbonSetting`, `gibbonSchoolYear`, or any `gibbon*` table. Do not use for generic PHP/MySQL/Apache questions that are not tied to a Gibbon instance.
 type: devops
-version: 0.1.11
+version: 0.1.12
 authoredAgainst: gibbon v30.0.01
 ---
 
@@ -45,6 +45,7 @@ Use this skill when the user is working with the Clouve Gibbon app, when they me
 
 ## Pointers into the deeper docs
 
+- [playbooks/scheduled-tasks.md](playbooks/scheduled-tasks.md): which mail Gibbon sends by itself, which tasks wait for the school's yes, how to ask, the time zone, and a school that has moved by a clone.
 - [reference/shell-access.md](reference/shell-access.md) — how to ssh into the gibbon and gibbon-mysql containers as `clouve-ops`, when SSH is the right tool vs. the TCP channels, and the safety gates that apply over SSH.
 - [reference/stack-and-runtime.md](reference/stack-and-runtime.md) — PHP/MySQL/Apache versions, extensions, ini settings the installer enforces, filesystem layout.
 - [reference/install-and-bootstrap.md](reference/install-and-bootstrap.md) — how the container brings up a fresh instance, what `config.php` contains, install sentinel.
@@ -113,6 +114,7 @@ The gates are the reason this skill exists. If any of these are skipped, assume 
 | Delete files outside `/tmp` or `/var/www/html/uploads/cache/` | User ack |
 | Upgrade Gibbon version | Backup taken first + `gibbonSetting(version)` matches `/var/www/html/version.php` + user ack |
 | Year-end rollover | Next `gibbonSchoolYear` row exists + `max_input_vars >= student count` + full backup + user ack |
+| Turn a scheduled task on, or take over a copied site's tasks | The task's numbers, hour and time zone first, then a yes to that one task from someone who can decide for the school, in this chat ([playbooks/scheduled-tasks.md](playbooks/scheduled-tasks.md)). Never to clear a note of the health check, and never by running a script in `/var/www/html/cli` |
 | Add a user | The admin uses Gibbon's own form ([playbooks/add-a-user.md](playbooks/add-a-user.md)); never a SQL insert, and no password in the chat |
 | Rotate DB credentials | Not from here: if your organization's admins see Database password on the deployment's Settings tab, one of them can press Rotate database password there (Rotate database passwords, in a kit). Otherwise Clouve support can do it for you ([playbooks/rotate-admin-credentials.md](playbooks/rotate-admin-credentials.md), section 2). Never `ALTER USER` the database user |
 

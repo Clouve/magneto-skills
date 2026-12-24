@@ -7,7 +7,7 @@ A healthy Gibbon container in this app satisfies all of the below. Run these che
 1. **HTTP**. Run `scripts/verify-health.sh` first: it tells Gibbon from the stand-in. By hand, `curl -sI http://gibbon/index.php` from inside the Magneto Agent container returns `200 OK` with no `X-Clouve-Standin` header, and the login page renders (html contains `Gibbon`). With `X-Clouve-Standin: gibbon` in the headers, Gibbon isn't serving, whatever the status: see [When a stand-in answers](#when-a-stand-in-answers).
 2. **DB reachability**. `MYSQL_PWD="${GIBBON_DB_PASSWORD:-$(clv-secret GIBBON_DB_PASSWORD)}" mysqladmin -h gibbon-mysql -u gibbon ping` returns `mysqld is alive`.
 3. **`gibbonSetting(version) == /var/www/html/version.php $version`**. If they drift, an upgrade is pending.
-4. **Cron running**. Inside the `gibbon` container, over the `clouve-ops` channel: `sudo service cron status` → `cron is running`, and `/var/log/gibbon-cron.log` keeps growing. The commands are under "Diagnosing 'are my scheduled tasks running?'" below.
+4. **Cron running**. Inside the `gibbon` container, over the `clouve-ops` channel: `sudo service cron status` → `cron is running`, and the runner's `status` shows each task's last run (from release 5.0.4). The commands are under [Diagnosing "are my scheduled tasks running?"](#diagnosing-are-my-scheduled-tasks-running) below. `scripts/verify-health.sh` lists the tasks that wait for the school's yes. They are notes, not failures.
 5. **Uploads writable**. `uploads/cache/` owned by `www-data`, mode 755. Gibbon writes compiled templates here on every request.
 6. **No PHP fatal errors**. They go to Apache's error log, which is the container's own output and usually not readable from here ([shell-access.md](shell-access.md#the-apache-error-log)). Checks 1 to 3 and the user's report are your signals; Clouve support can read the container log.
 
@@ -30,8 +30,7 @@ The two Apache files are links to `/dev/stdout` and `/dev/stderr` (the `php:8.3-
 |---|---|---|
 | `/var/log/apache2/access.log` | Apache access log | Docker-managed (the container's log) |
 | `/var/log/apache2/error.log` | Apache errors + PHP errors | Same |
-| `/var/log/gibbon-cron.log` | Our cron wrapper's output (one banner per task start/finish) | Not rotated — grows unbounded |
-| `/var/log/gibbon-cron.state/<script>.lastrun` | Per-CLI-task unix timestamp of last run | Overwritten each run |
+| `/var/log/gibbon-cron.log` | The scheduled tasks' output, with a line for each start, end and failure | Not rotated. It starts empty in a new container |
 | `/var/www/html/var/log/` | Gibbon's own Monolog output (depending on settings) | Gibbon-managed |
 | The container's log (`docker logs <container>`) | Apache access + error, and the start's lines | Docker-managed |
 
@@ -52,56 +51,34 @@ If the tenant needs something from Apache's log, it's the container's own output
 
 ## The in-container cron daemon
 
-Source: `apps/gibbon/image/installer/gibbon-cron.sh`. Details in `apps/gibbon/README.md`, "Scheduled tasks". Both are in Clouve's magneto repo.
+Source: `apps/gibbon/image/installer/gibbon-cron.sh`. Details in `apps/gibbon/README.md`, "Scheduled Tasks". Both are in Clouve's magneto repo.
 
-The container runs Debian `cron` as a service. `/etc/cron.d/gibbon-cron` is rendered from `$GIBBON_CRON_INTERVAL` at container start and invokes `gibbon-cron.sh` on that interval (default `* * * * *`). The wrapper:
+Gibbon has no scheduler of its own, only a folder of PHP scripts (`/var/www/html/cli/`). The container runs Debian `cron`, and `/etc/cron.d/gibbon-cron` starts `gibbon-cron.sh` every minute (on an image from before 5.0.4, on the schedule in `$GIBBON_CRON_INTERVAL`). From release 5.0.4 it starts fifteen of those scripts by these rules:
 
-1. Bails early if `/var/www/html/config.php` is missing or empty (install sentinel).
-2. Iterates a hard-coded map of Gibbon CLI scripts → per-task interval in minutes.
-3. For each, checks `/var/log/gibbon-cron.state/<script>.lastrun`; if enough time has passed, runs `/usr/local/bin/php /var/www/html/cli/<script>.php`.
-4. Logs `Started` / `Completed` / `Failed` banners with timestamps to `/var/log/gibbon-cron.log`.
+- Each has a fixed hour in the time zone set in Gibbon. The weekly ones run on the school's last school day of the week.
+- By itself a task starts only when the school can turn it off in Gibbon, when it writes only to staff who asked for it, or when it is one of the parents' two summaries. The other six wait for the school's yes. On a copy of a site, all fifteen wait.
+- A task that writes to people never writes twice on one day. If the container starts after its hour, it counts as run that day.
+- A task that fails is recorded as failed, with a line in the log.
 
-### Task schedule (intervals in minutes)
+**[../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md) has the table of tasks, the commands, and what to say and ask before a task is turned on.** Never run a script in `cli/` yourself: it writes to people at once.
 
-| Script | Interval | Purpose |
-|---|---|---|
-| `userAdmin_statusCheckAndFix` | 1440 | Daily: verify and fix user statuses |
-| `userAdmin_removeStaleNotifications` | 1440 | Daily: prune `gibbonNotification` |
-| `attendance_dailyIncompleteEmail` | 1440 | Daily: email teachers who haven't taken attendance |
-| `attendance_dailyIncompleteEmail_byClass` | 1440 | Daily: same, class-level breakdown |
-| `attendance_weeklySummaryEmail` | 10080 | Weekly: attendance summary |
-| `behaviour_dailySummaryEmail` | 1440 | Daily: behaviour events digest |
-| `behaviour_lettersNegative` | 1440 | Daily: auto-generate negative-behaviour letters |
-| `behaviour_lettersPositive` | 1440 | Daily: auto-generate positive-behaviour letters |
-| `schoolAdmin_parentDailyEmailSummary` | 1440 | Daily: parent digest |
-| `schoolAdmin_parentWeeklyEmailSummary` | 10080 | Weekly: parent digest |
-| `schoolAdmin_tutorDailyEmailSummary` | 1440 | Daily: tutor digest |
-| `library_overdueNotification` | 1440 | Daily: library overdue-item emails |
-| `finance_staffPettyCashNotification` | 1440 | Daily: petty cash reminders (staff) |
-| `finance_studentPettyCashNotification` | 1440 | Daily: petty cash reminders (students) |
-| `staff_FirstAidExpiryNotification` | 1440 | Daily: first-aid cert expiry alerts |
+`system_backgroundProcessor.php` is in the same folder and isn't scheduled. Gibbon starts it itself, with arguments (a report that is made in the background, for example).
 
-### Not scheduled (deliberately)
-
-- `system_backgroundProcessor.php` — a worker invoked programmatically by Gibbon with `processID` / `processKey` arguments (e.g. async report generation). **Do not add it to the schedule.** The wrapper omits it by design.
+**On an image from before 5.0.4** each script ran every 24 hours, or every 7 days, counted from the container's first start, so its hour was a matter of chance. Only the parents' two summaries did their work. The others were started from the wrong folder and failed, and their time in `/var/log/gibbon-cron.state/` was written all the same. An Upgrade to the current image fixes that. Such an image's `gibbon-cron.sh` takes no commands and starts tasks, whatever you write after it, so don't run it.
 
 ### Diagnosing "are my scheduled tasks running?"
-
-The canonical diagnostic surface lives in the `gibbon` container. Look yourself, over the `clouve-ops` channel:
 
 ```bash
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${GIBBON_HOST} '
   sudo service cron status                     # Is cron alive?
-  cat /etc/cron.d/gibbon-cron                  # Rendered crontab
-  sudo tail -n 50 /var/log/gibbon-cron.log     # The scheduler log (tail -F in an interactive session)
-  sudo ls -la /var/log/gibbon-cron.state/      # Per-task lastrun timestamps
+  sudo tail -n 60 /var/log/gibbon-cron.log     # One line for each start, end and failure
+  if [ -f /clouve/gibbon/installer/gibbon-tasks.php ]; then
+    sudo /clouve/gibbon/installer/gibbon-cron.sh status   # Each task: its hour, whether it is on, its last run
+  fi
 '
 ```
 
-From the Magneto Agent side, you can still check indirect signals:
-- `SELECT * FROM gibbonLog WHERE title LIKE '%cron%' OR title LIKE '%notification%' ORDER BY timestamp DESC LIMIT 20;` — some scripts write to the event log.
-- `SELECT * FROM gibbonNotification WHERE timestamp > NOW() - INTERVAL 2 DAY ORDER BY timestamp DESC LIMIT 20;` — if notifications are being created, something is running.
-- Ask the user to try to trigger a behaviour-letter manually and check if it arrives on the expected cadence.
+The log is quiet between tasks: a minute in which nothing is due writes no line.
 
 ## Clearing the upload cache
 

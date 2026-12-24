@@ -4,6 +4,8 @@
 # Runs in the Magneto Agent container (it SSHes to Odoo itself), unlike
 # backup.sh, which is piped into the Odoo container:
 #   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restore.sh <target-db> <zip> [--prod]
+# After a load into the live database, site-address.sh sets this site's address
+# in Odoo again and restarts it.
 # Usage: restore.sh <target-db> <backup.zip-on-odoo-host> [--prod]
 set -euo pipefail
 
@@ -50,5 +52,11 @@ if [ -n "${NEUTRALIZE}" ]; then
   "${SSH[@]}" "sudo odoo shell -c /etc/odoo/odoo.conf -d '${DB}' --stop-after-init <<'PY'
 print('is_neutralized =', env['ir.config_parameter'].sudo().get_param('database.is_neutralized'))
 PY"
+elif [ "${DB}" = "${ODOO_DB_NAME:-}" ]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if ! bash "${here}/site-address.sh"; then
+    echo "[odoo/restore] the backup is loaded, but the step above didn't finish, so links in Odoo's emails can go to another address. When what the line above names is put right, run: bash ${here}/site-address.sh" >&2
+    exit 1
+  fi
 fi
 echo "[odoo/restore] done."

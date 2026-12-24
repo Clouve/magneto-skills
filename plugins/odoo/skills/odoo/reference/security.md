@@ -94,7 +94,10 @@ location /web/database/ {
 
 ### proxy_mode and X-Forwarded headers
 
-Enable `proxy_mode = True` in `odoo.conf` whenever Odoo sits behind a reverse proxy.
+Clouve's Odoo image writes `proxy_mode = True` into `odoo.conf` at every start from release 5.0.4, and Clouve's
+proxy drops what a visitor sends in `X-Forwarded-*`. On an older image, set it as in
+[harden-db-manager.md](../playbooks/harden-db-manager.md), step 4: Odoo doesn't start with a key that is in the file
+twice. On an install you run yourself, set it once whenever Odoo sits behind a reverse proxy.
 This activates Werkzeug's `ProxyFix`, which trusts **one hop** of `X-Forwarded-For`,
 `X-Forwarded-Proto`, and `X-Forwarded-Host`.
 
@@ -140,7 +143,7 @@ client_max_body_size 500m;   # adjust to your largest legitimate backup
 1. Set a strong `admin_passwd` in `odoo.conf` before first boot.
 2. Set `list_db = False` with a pinned database (`dbfilter`) for production. Clouve's Odoo image writes both at every start.
 3. Block `/web/database/` at the ingress on an install you run yourself (Clouve's ingress doesn't).
-4. Enable `proxy_mode = True` and have the proxy strip client `X-Forwarded-*`.
+4. Have `proxy_mode = True` in `odoo.conf`, once, and a proxy that strips client `X-Forwarded-*`. Clouve's Odoo image and proxy do both from release 5.0.4.
 5. Enforce TLS at the proxy and add `Secure; SameSite=Lax` to session cookies.
 6. Cap upload size at the ingress (`client_max_body_size`).
 7. Verify with the database list (`/web/database/list` answers an error) that DB management is actually blocked, not just hidden.
