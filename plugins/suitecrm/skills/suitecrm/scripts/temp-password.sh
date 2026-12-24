@@ -43,11 +43,13 @@
 # script crashed, the SSH session dropped, SuiteCRM did not confirm the password), the file is kept, because
 # it may hold the only copy.
 #
-# Resets are refused for two kinds of account, before anything is written:
+# Resets are refused for three kinds of account, before anything is written:
 #   - the deployment's main admin (SUITECRM_ADMIN_USER, or user id 1). Its password is the one the Clouve
-#     dashboard shows, and in the Customer Kit LimeSurvey signs in to SuiteCRM with it.
-#     restore-admin-password.sh is the way back in. The login in SUITECRM_ADMIN_USER is refused at once,
+#     dashboard shows. restore-admin-password.sh is the way back in. The login in SUITECRM_ADMIN_USER is refused at once,
 #     also without --yes-reset, so that nobody is asked for a yes that would be refused.
+#   - in the Customer Kit, the link's user (limesurvey-link, or its id b4f0377e-0396-41c7-85ad-83a6a9ce37a8).
+#     SuiteCRM's start sets it up at every start, with no password that signs in. The login is refused at once,
+#     also without --yes-reset, and --create refuses it too.
 #   - an account that signs in through LDAP or SAML: SuiteCRM keeps no password for it.
 #
 # Output: two lines on stdout. `Saved the temporary password for <login> to suitecrm-passwords/<file> in the
@@ -68,7 +70,8 @@
 #   64  usage; --yes-reset or --yes-admin is missing (nothing was changed); or --remove of something that is
 #       not a .txt file inside the folder
 #   1   SUITECRM_HOST, SUITECRM_URL, HOME or jq is missing
-#   2   SuiteCRM refused or did not confirm, or the reset was refused (the main admin, an outside sign-in)
+#   2   SuiteCRM refused or did not confirm, or the reset was refused (the main admin, the Customer Kit's link,
+#       an outside sign-in)
 #   3   the file could not be written; nothing was changed in SuiteCRM
 #   4   --create and the user exists already; or no --create and there is no such user. Nothing was changed.
 #   75  SuiteCRM is being installed or upgraded; nothing was changed
@@ -208,12 +211,22 @@ fi
 
 # main_admin_refusal LOGIN: why the main admin's password is not reset here
 main_admin_refusal() {
-    printf '"%s" is this deployment'"'"'s main admin. Its password is the one on the Clouve dashboard, and in the Customer Kit LimeSurvey signs in to SuiteCRM with it, so a temporary password here would break that. To get back in, run restore-admin-password.sh (playbooks/regain-admin-access.md). Nothing was changed.' "$1"
+    printf '"%s" is this deployment'"'"'s main admin. Its password is the one on the Clouve dashboard, so a temporary password here would put the two out of step. To get back in, run restore-admin-password.sh (playbooks/regain-admin-access.md). Nothing was changed.' "$1"
 }
 # The main admin is refused with or without the yes. Said here, before a yes is asked for that would be
 # refused. An account that was renamed is recognised by its id further down, once SuiteCRM was asked.
 if [ "${create}" -eq 0 ] && [ -n "${SUITECRM_ADMIN_USER:-}" ] && [ "${login,,}" = "${SUITECRM_ADMIN_USER,,}" ]; then
     die 2 "$(main_admin_refusal "${login}")"
+fi
+# kit_link_refusal LOGIN: why the Customer Kit's link user is not made or changed here (users.sh and remote/users.php
+# say the same)
+kit_link_refusal() {
+    printf '"%s" %s' "$1" "is the Customer Kit's link to LimeSurvey. SuiteCRM sets it up at every start, so it isn't made or changed here. To check it, follow playbooks/customer-kit-limesurvey-link.md. Nothing was changed."
+}
+kit_link_id=b4f0377e-0396-41c7-85ad-83a6a9ce37a8
+# The link's login is refused the same way, for a reset and for --create. Its id is checked once SuiteCRM was asked.
+if [ "${login,,}" = limesurvey-link ]; then
+    die 2 "$(kit_link_refusal "${login}")"
 fi
 
 # Who can sign in, and as what, changes only on a clear yes.
@@ -263,6 +276,9 @@ if [ "${create}" -eq 0 ]; then
     [ -n "${real_login}" ] || die 2 "could not read the user \"${login}\" back. Nothing was changed."
     if [ "${user_id}" = 1 ] || { [ "${main}" != - ] && [ "${real_login,,}" = "${main,,}" ]; }; then
         die 2 "$(main_admin_refusal "${real_login}")"
+    fi
+    if [ "${user_id}" = "${kit_link_id}" ] || [ "${real_login,,}" = limesurvey-link ]; then
+        die 2 "$(kit_link_refusal "${real_login}")"
     fi
     login="${real_login}"
 fi

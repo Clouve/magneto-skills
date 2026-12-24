@@ -1,7 +1,7 @@
 #!/bin/bash
-# Tests only: a LimeSurvey admin's browser, for the two buttons on the SuiteCRM plugin's settings page. It runs
-# inside the LimeSurvey container and signs in over HTTP as tests/crm-kit.test.sh in the magneto repo does.
-# Usage: admin-web.sh <admin login> check-status|initialize-oauth2     the admin's password on stdin
+# Tests only: a LimeSurvey admin's browser, for the Check Status button on the SuiteCRM plugin's settings page. It
+# runs inside the LimeSurvey container and signs in over HTTP as tests/crm-kit.test.sh in the magneto repo does.
+# Usage: admin-web.sh <admin login> check-status     the admin's password on stdin
 # Prints the plugin's JSON answer. Exit 1 when the sign-in or the call failed.
 set -u
 B=http://127.0.0.1:8080
@@ -9,8 +9,7 @@ H=(-H 'Host: localhost')
 login="$1"
 case "$2" in
     check-status) fn=actionCheckStatus ;;
-    initialize-oauth2) fn=actionInitializeOAuth2 ;;
-    *) echo "usage: admin-web.sh <admin login> check-status|initialize-oauth2" >&2; exit 64 ;;
+    *) echo "usage: admin-web.sh <admin login> check-status" >&2; exit 64 ;;
 esac
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT

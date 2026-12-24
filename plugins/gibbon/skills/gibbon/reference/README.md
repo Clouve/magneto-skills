@@ -3,7 +3,7 @@
 Sourced from:
 - [GibbonEdu/core](https://github.com/GibbonEdu/core) at tag `v30.0.01` (shallow-cloned during research; not vendored).
 - [docs.gibbonedu.org](https://docs.gibbonedu.org) — admin, install, upgrade, developer sections.
-- Clouve's own `apps/gibbon` image layer at [Clouve/magneto/apps/gibbon](https://github.com/Clouve/magneto/tree/main/apps/gibbon).
+- Clouve's own `apps/gibbon` image layer at [Clouve/magneto/apps/gibbon](https://github.com/Clouve/magneto/tree/develop/apps/gibbon).
 
 Everything in this `reference/` folder is research — the operational rules the [SKILL.md](../SKILL.md) leans on. Each file is scoped narrowly so Claude Code loads only what a given task needs.
 
@@ -19,7 +19,7 @@ Everything in this `reference/` folder is research — the operational rules the
 | [backup-restore.md](backup-restore.md) | What a "complete" backup is for this app, volume layout, restore verification steps |
 | [academic-year-rollover.md](academic-year-rollover.md) | Why rollover is the riskiest routine operation, the 3-step flow in `modules/User Admin/rollover.php`, the `max_input_vars` cliff |
 | [security.md](security.md) | File permissions, installer lockdown, CSRF/nonce, 2FA, `Impersonate User` gate, known CVEs from the v30 release notes |
-| [operations-and-signals.md](operations-and-signals.md) | What "healthy" looks like, where logs live, the in-container cron daemon + `gibbon-cron.sh` dispatcher |
+| [operations-and-signals.md](operations-and-signals.md) | What "healthy" looks like, where logs live, the in-container cron daemon + `gibbon-cron.sh`, which starts the scheduled tasks |
 | [shell-access.md](shell-access.md) | SSH into the `gibbon` and `gibbon-mysql` side containers via the `clouve-ops` operator account using `CLOUVE_OPS_PASSWORD` |
 | [troubleshooting.md](troubleshooting.md) | Failure modes seen in the wild (charset/collation mismatch, max_input_vars, config.php sed breakage, stale upload cache) and first-checks for each |
 

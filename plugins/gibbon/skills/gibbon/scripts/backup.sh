@@ -22,8 +22,24 @@
 #   1 — required env vars missing
 #   2 — mysqldump failed
 #   3 — output file is empty or missing after dump
+#   64 — an argument it doesn't take; nothing was done
 
 set -u
+
+usage() {
+    cat <<EOF
+Usage: backup.sh [-h|--help]
+
+Saves a dump of the Gibbon database to \$HOME/backups/gibbon-<timestamp>/.
+It takes no arguments; the connection comes from the environment.
+EOF
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) echo "ERROR: this script takes no arguments; nothing was done" >&2; usage >&2; exit 64 ;;
+esac
 
 : "${GIBBON_DB_PASSWORD:=$(clv-secret GIBBON_DB_PASSWORD)}"
 

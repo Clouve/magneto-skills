@@ -58,7 +58,7 @@ ls_rc_run(function (array $ctx) use ($request) {
             $row->plugin_id = $plugin->id;
             $row->model = null;
             $row->model_id = null;
-            $row->key = 'suitecrm_admin_password';
+            $row->key = 'oauth_cc_client_secret';
             $row->value = json_encode(LSActiveRecord::encryptSingle($request['value']));
             ls_rc_reply($row->save());
             break;

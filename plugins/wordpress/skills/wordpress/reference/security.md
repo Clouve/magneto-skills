@@ -27,10 +27,12 @@ WordPress leaks usernames through two public surfaces. Both are HTTP-checkable w
 
 Discover the sibling host first (`compgen -e | grep -iE 'wordpress|host'`; the passwords' names are in `clv-secret --list | grep -iE 'wordpress|host'`), then:
 
+On Shape A, while the start is stopped for Clouve support or a first install runs, a stand-in answers instead of WordPress, and every answer has the header `X-Clouve-Standin: wordpress`. Its answers say nothing about WordPress's security: run [scripts/verify-health.sh](../scripts/verify-health.sh) first, and stop on the stand-in ([When a stand-in answers](troubleshooting.md#when-a-stand-in-answers)).
+
 **Author-archive redirect.** A request for `?author=<n>` 301-redirects to `/author/<login-slug>/`, and the slug is usually the exact `user_login`:
 
 ```bash
-curl -sI "http://${WORDPRESS_HOST}/?author=1" | grep -i '^location:'
+curl -sI "http://${WORDPRESS_HOST}/?author=1" | grep -iE '^(location|x-clouve-standin):'
 # Location: http://<site>/author/janedoe/   ← 'janedoe' is a valid login name
 ```
 
@@ -55,6 +57,7 @@ Username disclosure turns a login page into a targeted brute-force surface — t
 curl -s -o /dev/null -w '%{http_code}\n' "http://${WORDPRESS_HOST}/xmlrpc.php"
 # 405 with body "XML-RPC server accepts POST requests only." ⇒ enabled and reachable.
 # 403 / 404 ⇒ blocked at the web-server layer (good).
+# 503 ⇒ neither: if `curl -sI` shows X-Clouve-Standin: wordpress, a stand-in answers, not WordPress; stop.
 ```
 
 Confirm it actually answers RPC (not just that the file exists):
@@ -139,6 +142,7 @@ Stale plugins are the single most common breach vector; keep the whole stack cur
   curl -s "http://${WORDPRESS_HOST}/" | grep -i '<meta name="generator"'   # often "WordPress 6.9" unless stripped
   curl -s "http://${WORDPRESS_HOST}/feed/" | grep -i '<generator>'          # generator URL carries the version
   curl -s "http://${WORDPRESS_HOST}/?feed=rss2" | grep -i '<generator>'     # plain-permalink fallback — a 404 on /feed/ (Shape B) may mean plain permalinks, not hardening
+  # No generator anywhere can also mean a stand-in answers: X-Clouve-Standin: wordpress on `curl -sI .../` ⇒ stop.
   ```
 
   Note the image tag vs the observable string: the `wordpress:6.9.0` image reports itself as `WordPress 6.9` — core omits the trailing `.0` on x.y.0 releases; patch releases (e.g. 6.9.1) match exactly. `readme.html` is frequently blocked. The `db_version` in `wp_options` (`option_name='db_version'`) is the **schema** revision, not the marketing version — useful for the upgrade invariant, not for "am I patched."
@@ -157,7 +161,7 @@ You can triage a fair amount without a shell; forensics on files needs one and i
    Look for hook names that aren't from a plugin you installed (a common persistence trick).
 3. **Tampered active plugin set** — `SELECT option_value FROM wp_options WHERE option_name='active_plugins';` and confirm every entry is a plugin the user knows about.
 4. **New users generally** — `SELECT ID, user_login, user_email, user_registered FROM wp_users ORDER BY user_registered DESC LIMIT 20;`
-5. **[HTTP]** spot-check that the homepage and `/wp-login.php` return the expected 200 / login form and haven't been defaced or made to redirect off-site (`curl -sI`).
+5. **[HTTP]** spot-check that the homepage and `/wp-login.php` return the expected 200 / login form and haven't been defaced or made to redirect off-site (`curl -sI`). With `X-Clouve-Standin: wordpress` in the headers, a stand-in answers, not WordPress: follow [When a stand-in answers](troubleshooting.md#when-a-stand-in-answers).
 6. **File-level checks** (webshells under `uploads/`, modified core files, an injected `mu-plugin`) require a shell. On Shape A, look without changing anything: `sudo find /var/www/html/wp-content/uploads -name '*.php'` over SSH lists PHP files where only media belongs. Without a shell, **route them**: there is no honest DB/HTTP substitute for scanning the filesystem.
 
 Before touching anything, take a forensic backup (DB dump + `wp-content/` where a file channel exists — [../scripts/backup.sh](../scripts/backup.sh)); don't `rm` evidence. Rotating salts (above) and every admin password ([../playbooks/rotate-admin-credentials.md](../playbooks/rotate-admin-credentials.md)) are the two containment actions you *can* take from here. Anything past triage is a forensic engagement — surface it to Clouve ops and the site owner with what you found.

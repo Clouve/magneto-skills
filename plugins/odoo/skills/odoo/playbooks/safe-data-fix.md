@@ -8,6 +8,7 @@ See [reference/accounting-integrity.md](../reference/accounting-integrity.md) an
 
 ## Preconditions
 
+- [ ] `bash /clouve/skills/odoo/plugin/skills/odoo/scripts/verify-health.sh` says that Odoo answers. While Odoo is stopped or being set up, a stand-in answers `/web/health` with 200, and an `odoo` command could make a new, empty database: tell the user what the script says and stop ([When a stand-in answers](../reference/stack-and-runtime.md#when-a-stand-in-answers)).
 - [ ] You have a recent backup. Take one if not: see [playbooks/backup.md](backup.md).
 - [ ] You have confirmed which records need changing and have the exact IDs or search criteria.
 - [ ] You understand whether the affected records are `account_move` (posted entries) — those require the reversal path, not direct edits.

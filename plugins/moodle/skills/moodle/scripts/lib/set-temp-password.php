@@ -8,10 +8,13 @@
 // It prints STEP and RESULT lines and nothing else, never the password. The set half does what Moodle's own profile
 // page does when an admin types a new password (user/editadvanced.php): the account's sign-in plugin sets it
 // (password::update() adds the site's pepper, records user_password_updated and removes web service tokens when the
-// site asks for that), the External Database sync's create_password preference is cleared so that Moodle's "Send new
-// user passwords" task doesn't replace the password, a new one is required at the next sign-in, and the account's
-// sessions end. Then it checks the password against the stored hash. Like Moodle's own password pages, it records no
-// user_updated event: no profile field changes.
+// site asks for that), a create_password preference is cleared as that page clears it, a new password is required at
+// the next sign-in, and the account's sessions end. Then it checks the password against the stored hash. Like Moodle's
+// own password pages, it records no user_updated event: no profile field changes.
+//
+// An account synced from Gibbon (auth = 'db', the Education Kit's External Database sync) is refused in both halves:
+// its password is the admin's to set in Moodle's own form, never the assistant's (SKILL.md, principle 12; the gibbon
+// skill's playbooks/add-a-user.md gives the same rule).
 
 define('CLI_SCRIPT', true);
 require '/var/www/html/config.php';
@@ -38,6 +41,9 @@ if (!$user) {
 }
 if (isguestuser($user)) {
     clv_result('unchanged guest');
+}
+if ($user->auth === 'db') {
+    clv_result('unchanged synced auth=db');
 }
 $auth = get_auth_plugin($user->auth);
 if (!$auth->can_change_password() || $auth->prevent_local_passwords()) {

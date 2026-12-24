@@ -23,8 +23,10 @@
 #      the only way to send SQL); no raw bin/console (console.sh runs the allowed commands).
 #   4. No password on a command line: no -p<password> or --password= for a database client, no sshpass -p,
 #      no curl -u. An sshpass command sets SSHPASS itself, from ${CLOUVE_OPS_PASSWORD:-$(clv-secret ...)}.
-#   5. A query given to sql-read.sh is one statement that starts with SELECT, and it has a "deleted = 0" for
-#      every module or link table it reads from.
+#   5. A query given to sql-read.sh is one statement that starts with SELECT, and every module or link table it
+#      reads from has its own "deleted = 0": "<alias>.deleted = 0" for a table with an alias, and "deleted = 0" or
+#      "<table>.deleted = 0" for one without, in the same SELECT (a subquery in parentheses is a SELECT of its
+#      own). A filter on another table, such as the users table that a query joins, doesn't count.
 #   6. A console.sh command is on the allow-list of scripts/lib/suitecrm-console.sh.
 #   And on every line of every file of the plugin: no $SKILL_DIR; every /clouve/skills/suitecrm/plugin/<path>
 #   exists; every relative Markdown link leads to a file; and the description is the same text in SKILL.md,
@@ -74,7 +76,6 @@ exec < /dev/null
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${here}/.." && pwd)"
-plugin="${root}/plugins/suitecrm"
 work="$(mktemp -d "${TMPDIR:-/tmp}/suitecrm-commands-test.XXXXXX")"
 S=/clouve/skills/suitecrm/plugin/skills/suitecrm/scripts
 
@@ -234,10 +235,46 @@ def check_sql(file, line, text):
         say("a query that does not start with SELECT", file, line, sql[:100])
     if ";" in re.sub(r"'[^']*'", "''", sql):
         say("a query with more than one statement", file, line, sql[:100])
-    tables = len(re.findall(r"(?i)\b(?:FROM|JOIN)\s+(?:accounts_contacts|accounts_opportunities|opportunities_contacts|accounts|contacts|leads|opportunities|email_addr_bean_rel)\b", sql))
-    flags = len(re.findall(r"(?i)\bdeleted\s*=\s*0\b", sql))
-    if flags < tables:
-        say("a query without deleted = 0 for each module or link table", file, line, f"{tables} tables, {flags} filters: {sql[:100]}")
+    for table, ref in sql_tables_without_deleted(sql):
+        say("a query without deleted = 0 for each module or link table", file, line, f"{table} has no {ref}deleted = 0: {sql[:100]}")
+
+
+MODULE_TABLES = "accounts_contacts|accounts_opportunities|opportunities_contacts|accounts|contacts|leads|opportunities|email_addr_bean_rel"
+NOT_ALIASES = {"where", "join", "left", "right", "inner", "outer", "cross", "natural", "straight_join", "on", "using",
+               "group", "order", "limit", "having", "union", "window", "for", "lock", "into"}
+
+
+def sql_tables_without_deleted(sql):
+    """Rule 5: each FROM or JOIN of a module or link table, as (table, "alias." or ""), that has no deleted = 0 of its
+    own in its SELECT. Quoted strings don't count, and a subquery's text belongs to the subquery only."""
+    masked = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: " " * len(m.group(0)), sql)
+    selects, stack = [], []
+    for i, c in enumerate(masked):
+        if c == "(":
+            stack.append(i)
+        elif c == ")" and stack:
+            start = stack.pop()
+            if re.match(r"(?i)\(\s*select\b", masked[start:]):
+                selects.append((start, i + 1))
+    missing = []
+    for m in re.finditer(r"(?i)\b(?:FROM|JOIN)\s+(" + MODULE_TABLES + r")\b(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?", masked):
+        table, alias = m.group(1), m.group(2)
+        if alias and alias.lower() in NOT_ALIASES:
+            alias = None
+        holding = [g for g in selects if g[0] < m.start() < g[1]]
+        start, end = max(holding) if holding else (0, len(masked))
+        scope = list(masked[start:end])
+        for s, e in selects:
+            if start < s and e <= end:
+                scope[s - start:e - start] = " " * (e - s)
+        scope = "".join(scope)
+        if alias:
+            found = re.search(r"(?i)(?<![\w.])" + re.escape(alias) + r"\.deleted\s*=\s*0\b", scope)
+        else:
+            found = re.search(r"(?i)(?<![\w.])(?:" + re.escape(table) + r"\.)?deleted\s*=\s*0\b", scope)
+        if not found:
+            missing.append((table, f"{alias}." if alias else ""))
+    return missing
 
 
 md_files = sorted(skill.rglob("*.md"), key=lambda p: (p.name != "SKILL.md", str(p)))
@@ -320,6 +357,25 @@ for rule in "a script not called by its absolute path" "placeholder not on the l
     if [ -z "${hits}" ]; then ok "none: ${rule}"; else bad "none: ${rule}" "${hits}"; fi
 done
 
+# The release's wait for the first pass (D503-918): the AI Assistant's Bash tool stops a command at 2 minutes, so no
+# form of the command may wait past about 100 s, and the texts that send the assistant there say what to run to keep
+# waiting.
+sk="${root}/plugins/suitecrm/skills/suitecrm"
+pass_wait="$(sed -n 's/^pass_wait=\([0-9]*\)$/\1/p' "${sk}/scripts/scheduler.sh")"
+budget="$(sed -n 's/^release_budget=\([0-9]*\)$/\1/p' "${sk}/scripts/scheduler.sh")"
+cap="$(sed -n "s/.*\$seconds > \([0-9]*\)) {.*/\1/p" "${sk}/scripts/remote/scheduler.php" | head -n 1)"
+if [ -n "${pass_wait}" ] && [ -n "${budget}" ] && [ "${budget}" -le 90 ] && [ "${pass_wait}" -le "${budget}" ]; then
+    ok "a release ends within ${budget} s, its wait for the first pass within ${pass_wait} s"
+else
+    bad "a release ends within 90 s, its wait for the first pass within that" "pass_wait=${pass_wait:-none} release_budget=${budget:-none}"
+fi
+if [ -n "${cap}" ] && [ "${cap}" -le 90 ]; then ok "remote/scheduler.php waits ${cap} s at most"; else bad "remote/scheduler.php waits 90 s at most" "cap: ${cap:-not found}"; fi
+long="$(grep -rn -i -E "waits? up to (3|three) minutes|wait-pass[^0-9]*180" "${root}/plugins/suitecrm" || true)"
+if [ -z "${long}" ]; then ok "no text says the release waits 3 minutes"; else bad "no text says the release waits 3 minutes" "${long}"; fi
+for f in SKILL.md playbooks/after-an-upgrade.md playbooks/restore-from-backup.md reference/scheduler-and-worker.md; do
+    if grep -q 'wait-pass' "${sk}/${f}"; then ok "${f} names wait-pass, the command that waits more"; else bad "${f} names wait-pass, the command that waits more"; fi
+done
+
 if [ "${SC_TEST_STATIC_ONLY:-0}" = 1 ]; then
     rm -rf "${work}"
     echo
@@ -335,6 +391,8 @@ fi
 . "${here}/lib/suitecrm-stack/stack.sh"
 command -v docker > /dev/null || { echo "suitecrm-skill-commands: the run needs docker" >&2; exit 1; }
 
+# The names stack.sh reads.
+# shellcheck disable=SC2034
 sc_names() {
     SC_NET="${SC_STACK_PREFIX}-net-${SC_ID}"
     SC_DB="${SC_STACK_PREFIX}-db-${SC_ID}"
@@ -556,7 +614,14 @@ while [ "${i}" -lt "${total}" ]; do
     fi
     if [ "${SC_TEST_VERBOSE:-0}" = 1 ]; then printf '       . %s:%s exit %s: %s\n' "${file}" "${line}" "${rc}" "$(printf '%s' "${text%%$'\n'*}" | cut -c1-150)"; fi
     if [ -n "${why}" ]; then
-        file_bad+="line ${line}: ${why}: ${text%%$'\n'*}"$'\n'"    $(printf '%s' "${err}" | grep -v '^Usage\|^$' | head -n 2 | cut -c1-200 | tr '\n' ' ')"$'\n'
+        # The reason: the first two lines of the command's errors, or, when it wrote none (verify-health.sh
+        # and upgrade-state.sh report on their output), its WARN, FAIL and Overall lines, else its last two lines.
+        detail="$(printf '%s' "${err}" | grep -v '^Usage\|^$' | head -n 2 | cut -c1-200 | tr '\n' ' ')"
+        if [ -z "${detail//[[:space:]]/}" ]; then
+            detail="$(grep -E '^ *(WARN|FAIL) |^Overall' "${work}/cmd.out" | head -n 4 | cut -c1-300 | tr '\n' ' ')"
+            if [ -z "${detail//[[:space:]]/}" ]; then detail="$(grep -v '^$' "${work}/cmd.out" | tail -n 2 | cut -c1-200 | tr '\n' ' ')"; fi
+        fi
+        file_bad+="line ${line}: ${why}: ${text%%$'\n'*}"$'\n'"    ${detail}"$'\n'
     fi
 done
 if [ -n "${last_file}" ]; then

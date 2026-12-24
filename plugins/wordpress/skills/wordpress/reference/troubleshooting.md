@@ -12,6 +12,7 @@ Split web from DB first — two probes, one conclusion:
    ```bash
    curl -sI -m 10 "http://${WORDPRESS_HOST}/"
    ```
+   - `X-Clouve-Standin: wordpress` among the headers → a stand-in answers, not WordPress, whatever the status: see [When a stand-in answers](#when-a-stand-in-answers).
    - Connection refused / timeout → the web container is down or not listening. You cannot restart it — that's a platform action; escalate with the curl output.
    - `500` → PHP-land problem; go to [playbooks/diagnose-500.md](../playbooks/diagnose-500.md).
    - `503` → likely maintenance mode; see "Stuck in maintenance mode" below.
@@ -37,7 +38,7 @@ Usually a scheme/host mismatch between what WordPress thinks it is (`siteurl`/`h
    ```bash
    curl -sI "http://${WORDPRESS_HOST}/" | grep -i '^location'
    ```
-   Caveat: you probe plain HTTP on :80 while users arrive via the TLS-terminating ingress — a single redirect to `https://` on your direct probe is *normal*. A loop is `https → http → https…` or `www ↔ non-www` when following the public URL (`curl -sIL --max-redirs 5 https://<public-url>/`, if egress allows).
+   Caveat: you probe plain HTTP on :80 while users arrive via the TLS-terminating ingress — a single redirect to `https://` on your direct probe is *normal*. With `X-Clouve-Standin: wordpress` in the headers, a stand-in answers instead of WordPress, so there is no loop to see: see [When a stand-in answers](#when-a-stand-in-answers). A loop is `https → http → https…` or `www ↔ non-www` when following the public URL (`curl -sIL --max-redirs 5 https://<public-url>/`, if egress allows).
 2. **[TCP-mysql]** What does WordPress think it is?
    ```sql
    SELECT option_name, option_value FROM wp_options WHERE option_name IN ('siteurl','home');
@@ -50,7 +51,7 @@ Usually a scheme/host mismatch between what WordPress thinks it is (`siteurl`/`h
 
 The most common 500 there is. The plugin's new code fatals on load. On Shape A you can read the fatal from WordPress's debug log over the shell ([playbooks/diagnose-500.md](../playbooks/diagnose-500.md), Step 1); without a shell you cannot, so go straight to evidence-then-isolate:
 
-1. **[HTTP]** Confirm scope: front page vs `/wp-login.php` vs a static asset (see the ladder's Step 2).
+1. **[HTTP]** Confirm scope: front page vs `/wp-login.php` vs a static asset (see the ladder's Step 2). Read the headers first: with `X-Clouve-Standin: wordpress`, a stand-in answers `/` with 200 and the rest with 503, and no plugin is at fault ([When a stand-in answers](#when-a-stand-in-answers)).
 2. **[TCP-mysql]** Read **and save** the plugin list, then — gated ([SKILL.md](../SKILL.md#safety-gates-enforce-these-in-every-flow): "Deactivate all plugins") — write the empty list. Full procedure with the exact SQL: [playbooks/diagnose-500.md](../playbooks/diagnose-500.md) Step 4.
 3. Site back? Have the user reactivate plugins one at a time from `/wp-admin` (the UI reactivation is the honest re-bisect — never rebuild the serialized array by hand, principle 6). The last one they activate before it breaks again is the culprit; roll it back from `/wp-admin` or wait for the author's fix.
 
@@ -67,7 +68,7 @@ Two distinct causes — check which you have before touching anything:
    # [HTTP] Do they actually serve?
    curl -sI "http://${WORDPRESS_HOST}/wp-content/uploads/<path-from-guid>"
    ```
-   All 404 → the uploads tree is missing/stale. Recovery needs the file half of a backup restored: over the shell on Shape A, from a `wp-content` archive ([playbooks/rollback-from-backup.md](../playbooks/rollback-from-backup.md), step 5); without a shell, route per [reference/backup-restore.md](backup-restore.md) and support.
+   A 503 with `X-Clouve-Standin: wordpress` comes from a stand-in, not a missing file: see [When a stand-in answers](#when-a-stand-in-answers). All 404 → the uploads tree is missing/stale. Recovery needs the file half of a backup restored: over the shell on Shape A, from a `wp-content` archive ([playbooks/rollback-from-backup.md](../playbooks/rollback-from-backup.md), step 5); without a shell, route per [reference/backup-restore.md](backup-restore.md) and support.
 2. **Uploads permissions** — *new* uploads fail while old media serves. On Shape A the entrypoint re-chowns `wp-content/uploads` to `www-data` on **every boot**. With the shell, `sudo chown -R www-data:www-data /var/www/html/wp-content/uploads` fixes it now; without one, the user has no restart button, so it's a Clouve support request. On Shape B no reconciler exists — a perms fix needs a file channel; route to support.
 
 ## Lost admin access
@@ -99,18 +100,24 @@ Symptom: intermittent 500s on heavy admin screens, large imports, or big uploads
 
 MySQL 8's default auth plugin is `caching_sha2_password`, and the client this plugin installs is Debian's `default-mysql-client` — the MariaDB client. If the connection fails with an auth-plugin error (e.g. mentioning `caching_sha2_password`), the likely story is a client/plugin capability gap, **not** a broken site — WordPress itself connects via PHP mysqli and is unaffected. Verify rather than assume: recent MariaDB clients may handle it; if yours doesn't, the fallback is a client that supports the plugin (unverified in this environment — treat as a lead, not a fact). Also remember `MYSQL_RANDOM_ROOT_PASSWORD`: there is no root account to fall back to, for anyone, ever. Capture what you learn to [learnings.md](../learnings.md).
 
-## Pod is Running but the site is broken (Shape A boot half-failures)
+## When a stand-in answers
 
-The Shape A entrypoint runs `set +e` — most boot errors are logged (to container stderr, which you can't read) and **Apache starts anyway**. A Running pod is not evidence of a healthy install ([SKILL.md](../SKILL.md): verify with [scripts/verify-health.sh](../scripts/verify-health.sh), not liveness). Patterns:
+On Shape A, from 5.0.3, while WordPress's start is stopped for Clouve support, or while its first install runs, a stand-in answers on port 80 instead of WordPress. It answers `/` with `200` and a page titled "WordPress needs Clouve support" or "WordPress is being set up", and every other path (`/wp-login.php`, `/wp-admin/`, `/wp-json/...`, files) with `503 Service Unavailable` and `Retry-After: 30`. Only GET and HEAD can get that `200`. Every answer has the header `X-Clouve-Standin: wordpress`. At those times a `200` on `/` tells you nothing about WordPress, and a `503` is neither maintenance mode nor a WordPress error. [scripts/verify-health.sh](../scripts/verify-health.sh) says which page answers.
 
-| Symptom | Likely half-failure | Probe |
+- **Stopped.** Read the note with `sudo cat /var/www/html/.clouve-state/needs-attention` over the clouve-ops channel and tell the user its reason. Stop there: run no upgrade, restore, repair or wp-cli fix of your own. Never remove the note or `/var/www/html/.clouve-state/installed`, and never empty the volume. Clouve support repairs or restores the site.
+- **Being set up.** The first install is still running. Tell the user, and check again in a few minutes.
+
+## Pod is Running but the site is broken (Shape A)
+
+From 5.0.3 the Shape A start ends before Apache when a first install fails, and a start that can't trust what it finds stops with its pod still Running: a stand-in page answers on port 80 with `X-Clouve-Standin: wordpress` ("WordPress needs Clouve support", or "WordPress is being set up" while a first install runs), and `sudo cat /var/www/html/.clouve-state/needs-attention` (over `clouve-ops`) gives the reason. Tell the owner the reason; never remove the note or `.clouve-state/installed`, and never empty the volume ([install-and-bootstrap.md](install-and-bootstrap.md)). The installed path's own errors are still only logged (to container stderr, which you can't read), and Apache starts anyway. A Running pod is not evidence of a healthy install ([SKILL.md](../SKILL.md): verify with [scripts/verify-health.sh](../scripts/verify-health.sh), not liveness). Patterns:
+
+| Symptom | Likely cause | Probe |
 |---|---|---|
-| Core asset 404s, odd fatals | The fixed 5s window for the official entrypoint raced a slow volume — core files half-extracted | **[HTTP]** `curl -sI .../wp-includes/js/jquery/jquery.min.js` → 404 |
-| Browser installer showing on a "fresh" deploy | `wp core install` failed after Apache start | **[TCP-mysql]** `SHOW TABLES LIKE 'wp\_%'` → empty/partial |
-| A second, empty-looking site atop real data | Non-default `WORDPRESS_TABLE_PREFIX` — install detection probes hardcoded `wp_options`, so every boot re-installs | **[TCP-mysql]** `SHOW TABLES` → two prefix families |
+| The stand-in's page or header on `/` | The start stopped, or a first install is running | **[HTTP]** `curl -sI .../` → `X-Clouve-Standin: wordpress`; [scripts/verify-health.sh](../scripts/verify-health.sh) says which |
+| A second, empty-looking site atop real data | `WORDPRESS_TABLE_PREFIX` changed under 5.0.2, whose start probed a hardcoded `wp_options` and installed again (from 5.0.3 such a start stops instead) | **[TCP-mysql]** `SHOW TABLES` → two prefix families |
 | Old URL still serving after a domain change | URL self-heal step errored mid-boot | **[TCP-mysql]** compare `siteurl`/`home` to `printenv WORDPRESS_SITE_URL` |
 
-A pod restart re-runs the whole sequence and often self-heals the first and last rows — but a half-extracted tree can fool the official entrypoint's presence checks, so if one restart doesn't fix it, stop and escalate rather than restart-looping. The prefix case is principle 10 territory: **refuse** to "fix" it live; it needs platform + support coordination. Entrypoint source: [entrypoint.sh](https://github.com/Clouve/magneto/blob/develop/apps/wordpress/image/installer/entrypoint.sh).
+A pod restart re-runs the whole sequence and often fixes the last row. If one restart doesn't, stop and escalate rather than restart-looping. The prefix case is principle 10 territory: **refuse** to "fix" it live; it needs platform + support coordination. Entrypoint source: [entrypoint.sh](https://github.com/Clouve/magneto/blob/develop/apps/wordpress/image/installer/entrypoint.sh).
 
 ## "Magneto Agent can't reach the wordpress container"
 

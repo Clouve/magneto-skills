@@ -1041,6 +1041,7 @@ LIB
 #                      three info), error, many (12 warnings), longnames (three warnings with 100-character names), success (no info, exit 0), nojson, fail, noise, unnamed, empty
 #   FAKE_HEALTH_DF_WWW / _MYSQL   the use of /var/www/html and /var/lib/mysql in percent, or error, garbage, padded (42%, the
 #                      numbers with leading zeros), huge (numbers of 20 digits)
+#   FAKE_HEALTH_SLOW           WORD:SECONDS: the call to the fake timeout that has WORD sleeps SECONDS first
 #   FAKE_HEALTH_TIMEOUT        set: the fake timeout logs its calls; its value, a word, makes the call that has it time out,
 #                      with exit 124 or FAKE_HEALTH_TIMEOUT_RC (137 is what timeout -k gives when it had to send KILL)
 nc_health_lib="${work}/nc-health-lib.sh"
@@ -1201,6 +1202,10 @@ fake_health_df() {
 fake_health_timeout() {
   if [ -z "${FAKE_HEALTH_TIMEOUT+x}" ]; then return 0; fi
   fake_log_args timeout "$@"
+  # FAKE_HEALTH_SLOW=WORD:SECONDS: the call that has WORD answers after SECONDS (the run's 100 s, F-KIT-14)
+  if [ -n "${FAKE_HEALTH_SLOW:-}" ]; then
+    case " $* " in *" ${FAKE_HEALTH_SLOW%%:*} "*) sleep "${FAKE_HEALTH_SLOW##*:}" ;; esac
+  fi
   case " $* " in
     *" ${FAKE_HEALTH_TIMEOUT} "*) if [ -n "${FAKE_HEALTH_TIMEOUT}" ]; then exit "${FAKE_HEALTH_TIMEOUT_RC:-124}"; fi ;;
   esac
@@ -2448,13 +2453,29 @@ check_db_password() {
   done
 }
 
-# run_health [NAME=value | -NAME]... [-- <verify-health.sh arguments>]: run_script with verify-health.sh, then check_db_password
+# run_health [NAME=value | -NAME]... [-- <verify-health.sh arguments>]: run_script with verify-health.sh, then check_db_password.
+# health_took: the seconds it took. setup_limit: the seconds setupchecks was given, 75 on a machine that isn't too busy.
 run_health() {
   local -a env_args=()
+  local began=${SECONDS}
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do env_args+=("$1"); shift; done
   if [ "$#" -gt 0 ]; then shift; fi
   run_script ${env_args[@]+"${env_args[@]}"} -- "${health_sh}" "$@"
+  health_took=$((SECONDS - began)) setup_limit=75
+  if [ "$(health_timeouts | grep -cE '^timeout -k 5 75 [^ ]*/occ\.sh setupchecks ')" = 1 ]; then
+    setup_limit="$(fake_calls timeout | awk '$5 ~ /\/occ\.sh$/ && $6 == "setupchecks" { print $4 }')"
+  fi
   check_db_password
+}
+
+# health_timeouts: the last run's timeout calls, each with its own limit (mysql 30, setupchecks 75, the others 60) in place of a
+# lower one that the time spent explains: verify-health.sh gives a call no more than what is left of its 100 s, less 5, so a run
+# that a busy machine holds up for 20 s or more gives less, and never under 94 less the seconds it took.
+health_timeouts() {
+  fake_calls timeout | awk -v took="${health_took}" '
+    { own = $5 == "mysql" ? 30 : ($5 ~ /\/occ\.sh$/ && $6 == "setupchecks" ? 75 : 60)
+      if (took >= 20 && $4 < own && $4 >= 94 - took) $4 = own
+      print }'
 }
 
 # The labels of the report, in the order verify-health.sh prints them, and the checks that need occ (health_occ) or only ssh to the
@@ -5381,11 +5402,11 @@ expect_eq "mysql: --help once for the TLS flag, then SELECT 1 with TLS off and t
   "mysql$(printf ' %q' --no-defaults --help)
 mysql$(printf ' %q' --no-defaults -h nc-db.test -u nextcloud nextcloud --ssl-mode=DISABLED --connect-timeout=5 -N -e 'SELECT 1')
 mysql-env MYSQL_PWD=set" "$(fake_calls 'mysql(-env)?')"
-expect_eq "timeouts: 30 s for mysql, 60 s for every other occ.sh and ssh call, 180 s for setupchecks" "1 30
+expect_eq "timeouts: 30 s for mysql, 60 s for every other occ.sh and ssh call, 75 s for setupchecks (F-KIT-14)" "1 30
 11 60
-1 180" "$(fake_calls timeout | cut -d' ' -f4 | sort | uniq -c | sed -E 's/^ +//' | sort -k2 -n)"
+1 75" "$(health_timeouts | cut -d' ' -f4 | sort | uniq -c | sed -E 's/^ +//' | sort -k2 -n)"
 expect_eq "every one of them is timeout -k 5, so a command that ignores TERM is killed 5 seconds later" 0 "$(fake_calls timeout | grep -vc '^timeout -k 5 ' || true)"
-expect_eq "setupchecks runs under timeout 180 and nothing else does" "timeout -k 5 180 ${scripts}/occ.sh setupchecks --output=json" "$(fake_calls timeout | grep -E '^timeout -k 5 180 ')"
+expect_eq "setupchecks runs under timeout 75 and nothing else does" "timeout -k 5 75 ${scripts}/occ.sh setupchecks --output=json" "$(health_timeouts | grep -E '^timeout -k 5 75 ')"
 expect_eq "nothing in /var/www/html changed, so the init lock file was not touched either" "${before_www}" "$(snapshot "${FAKE_WWW}")"
 expect_eq "no temporary file is left" "" "$(ls -A "${case_dir}/tmp")"
 expect_eq "it asked clv-secret for nothing (both passwords were in the environment)" 0 "$(call_count clv-secret)"
@@ -6042,8 +6063,44 @@ expect_health setup_checks OK '3 info'
 new_health_case "setupchecks times out"
 FAKE_HEALTH_TIMEOUT=setupchecks
 run_health
-expect_health setup_checks WARN '^timed out after 180 s'
+expect_health setup_checks WARN "^timed out after ${setup_limit} s; to see them, run occ.sh setupchecks with a Bash timeout of 5 minutes\$"
 expect_overall AMBER
+
+# F-KIT-14: the whole run ends within about 100 s, inside the 2 minutes the AI Assistant's Bash tool gives a command.
+# Every ssh call answers after 20 s, so the run's 100 s are spent part way: each later call gets what is left, and one
+# with under 5 s left doesn't run and its check says so. This case takes about 100 s. The next case, which takes as long,
+# runs beside it: its first occ.sh call answers after 92 s, so the two page probes and mysql start with under 5 s left.
+# They still run, each with a limit of 1 s: 0 would mean no limit to curl's -m and to timeout (D503-944).
+# The slow run may take 105 s, or 100 s and what a run whose calls all answer at once takes on this machine now, if that is
+# more; never the 2 minutes, whatever the machine.
+new_health_case "the time a run takes on this machine when every call answers at once"
+run_health
+expect_overall GREEN
+took_max=$((100 + health_took))
+if [ "${took_max}" -lt 105 ]; then took_max=105; elif [ "${took_max}" -gt 119 ]; then took_max=119; fi
+new_health_case "the run's 100 s: nearly all spent before the page probes and mysql, which still get a limit of 1 s"
+FAKE_HEALTH_SLOW=status:92
+start_script floors -- "${health_sh}"
+floors_label="${case_label}" floors_dir="${case_dir}" floors_calls="${FAKE_CALLS}" floors_occ_log="${FAKE_OCC_LOG}" floors_argv_log="${FAKE_ARGV_LOG}" floors_db_pw="${case_db_pw}"
+new_health_case "the run's 100 s: slow ssh calls get what is left, the last ones don't run, and the report ends in time"
+FAKE_HEALTH_SLOW=sshpass:20
+t0=${SECONDS}
+run_health
+took=$((SECONDS - t0))
+if [ "${took}" -le "${took_max}" ]; then ok "the run took ${took} s (at most ${took_max})"; else bad "the run took ${took} s (at most ${took_max})" "${took}"; fi
+expect_eq "the ssh calls' limits fall as the 100 s run out (60 while 65 s or more are left), and none is over 60" "ok" \
+  "$(fake_calls timeout | awk '$5 == "sshpass" { n++; if ($4 > 60) bad = 1; if ($4 < 60) fell = 1 } END { print (n >= 4 && fell && !bad) ? "ok" : "calls " n ", fell " fell ", over 60 " bad }')"
+expect_eq "a check whose call had no time left says so" 1 "$(grep -c "not run: the script's 100 s were spent" "${case_dir}/stdout" | awk '{ print ($1 > 0) ? 1 : 0 }')"
+expect_eq "and the report still ends with its Overall line" 1 "$(grep -c '^Overall' "${case_dir}/stdout")"
+case_label="${floors_label}" case_dir="${floors_dir}" FAKE_CALLS="${floors_calls}" FAKE_OCC_LOG="${floors_occ_log}" FAKE_ARGV_LOG="${floors_argv_log}" case_db_pw="${floors_db_pw}"
+finish_script floors
+check_db_password
+expect_eq "with the time spent, the two page probes run with curl -m 1" "2 -m 1" "$(fake_calls curl | grep -oE -- ' -m [0-9]+ ' | sort | uniq -c | xargs)"
+expect_eq "and mysql runs under timeout 1" "timeout -k 5 1 mysql" "$(fake_calls timeout | grep -E ' mysql ' | cut -d' ' -f1-5)"
+expect_health http_status OK
+expect_health http_login_page OK
+expect_health database_tcp OK
+expect_eq "its report ends with its Overall line too" 1 "$(grep -c '^Overall' "${case_dir}/stdout")"
 
 section "verify-health.sh: disk use"
 # the use of /var/www/html and of /var/lib/mysql, and the status each gets: under 85 is OK, under 95 WARN, else FAIL
@@ -6163,7 +6220,7 @@ expect_health database_tcp FAIL '^timed out after 30 s'
 # timeout -k 5 sends KILL 5 seconds after TERM to a command that ignores it, and then exits 137 (128 + 9) instead of 124: also a timeout
 kill_cases=(
   'status|ssh_nextcloud|FAIL|^occ status gave no answer in 60 s'
-  'setupchecks|setup_checks|WARN|^timed out after 180 s'
+  'setupchecks|setup_checks|WARN|^timed out after SETUP_LIMIT s; to see them'
   'lastcron|cron_last_run|WARN|^timed out after 60 s'
   'backgroundjobs_mode|background_jobs_mode|WARN|^timed out after 60 s'
   'overwrite.cli.url|url_setting|WARN|^timed out after 60 s'
@@ -6176,7 +6233,7 @@ for spec in "${kill_cases[@]}"; do
   FAKE_HEALTH_TIMEOUT="${kill_word}"
   FAKE_HEALTH_TIMEOUT_RC=137
   run_health
-  expect_health "${kill_label}" "${kill_status}" "${kill_detail}"
+  expect_health "${kill_label}" "${kill_status}" "${kill_detail/SETUP_LIMIT/${setup_limit}}"
 done
 
 section "verify-health.sh: no secret is printed, put on a command line or kept in the environment"

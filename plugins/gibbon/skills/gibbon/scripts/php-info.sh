@@ -15,6 +15,20 @@
 
 set -u
 
+usage() {
+    cat <<EOF
+Usage: php-info.sh [-h|--help]
+
+Prints the Gibbon version and the gibbon container's HTTP headers. Read-only.
+EOF
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) echo "ERROR: this script takes no arguments; nothing was done" >&2; usage >&2; exit 64 ;;
+esac
+
 : "${GIBBON_DB_PASSWORD:=$(clv-secret GIBBON_DB_PASSWORD)}"
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/mysql-tls.sh"

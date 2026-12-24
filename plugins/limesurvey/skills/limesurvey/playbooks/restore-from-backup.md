@@ -19,6 +19,7 @@ Script names in the text stand for the scripts in `/clouve/skills/limesurvey/plu
 - restore.sh wants a backup of the current state that is less than an hour old, so that the restore can be undone. An older one is named with its age and with how many answer sets the site has gained since.
 - The site is locked while a restore runs, and LimeSurvey's tables are never dropped first: the dump is loaded over them. So the platform's health check keeps passing through a long load, and the container is not restarted in the middle.
 - A dropped connection does not stop a restore. It goes on to the end in the container and writes a log.
+- In the Customer Kit, a restore also brings back the SuiteCRM plugin's settings as the backup has them. A backup from before release 5.0.3 has no link client and still holds the SuiteCRM admin's and database passwords. LimeSurvey's next start writes the deployment's address, client ID and secret again and removes those two passwords, so ask the user to have Clouve support restart LimeSurvey after such a restore. A restore changes nothing in SuiteCRM.
 - Only a backup in root's own folder is restored. If the scripts say that `clouve`, `clouve/backups` or a backup's folder is a link or does not belong to root, something replaced it: restore nothing, and tell the user to contact Clouve support.
 
 ## Steps
@@ -86,6 +87,14 @@ Gate: tell the admin the age of the newest backup and the number of answer sets 
 ```
 
 The health report must show no `[FAIL]`, with the keys line saying that the encryption keys read what the database holds. Ask the admin to sign in and look at a survey. Their password is the one from the backup's site.
+
+In the Customer Kit, also read the link:
+
+```bash
+/clouve/skills/limesurvey/plugin/skills/limesurvey/scripts/crm-link.sh status
+```
+
+`Check Status: the link to SuiteCRM works.` means the link is back. When the client reads `(not set)` or the sign-in row says HTTP 401, LimeSurvey's next start puts the client and its secret back: ask the user to have Clouve support restart LimeSurvey. [customer-kit-suitecrm-link.md](customer-kit-suitecrm-link.md), step 1, says what each row means.
 
 ## Only the keys are missing or wrong
 

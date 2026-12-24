@@ -45,7 +45,7 @@ PHP's opcode cache lives inside the Apache/PHP processes (the official `wordpres
 
 There is no TCP or HTTP path to it. Clearing it means:
 
-- **[shell-only — probe first]** a graceful Apache restart over SSH (Shape A), after the user's ack: `sudo apachectl graceful`. Apache is the container's main process, so check that the site answers afterwards.
+- **[shell-only — probe first]** a graceful Apache restart over SSH (Shape A), after the user's ack: `sudo apachectl graceful`. Do it only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running. Check that the site answers afterwards.
 - A **container restart** empties it too, but that is the platform's lever. The user's Clouve dashboard has no restart button for the app, so without a shell a restart means a support ticket to Clouve. Never patch the deployment yourself ([SKILL.md](../SKILL.md) principle 11 covers resources, and restarts belong to the platform too).
 
 In practice: plugin/theme updates done through `/wp-admin` invalidate changed files themselves (PHP checks file mtimes by default), so OPcache issues are rare and mostly follow out-of-band file edits, such as ones made over the shell.

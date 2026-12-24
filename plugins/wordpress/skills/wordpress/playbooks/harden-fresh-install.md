@@ -6,6 +6,10 @@ This is a **checklist, not a linear recipe** — and, more than any other playbo
 
 The rationale behind every item is in [../reference/security.md](../reference/security.md). Gates cited below are defined in [SKILL.md → Safety gates](../SKILL.md).
 
+## Preconditions
+
+- WordPress is installed and serving: `scripts/verify-health.sh` shows no stand-in. On a new site the first install may still be running. While a stand-in answers on port 80 (every answer has the header `X-Clouve-Standin: wordpress`), WordPress is still being set up or is stopped for Clouve support: change nothing and don't touch `wp-config.php`. Tell the user what verify-health.sh says, and harden the site once it passes ([When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers)).
+
 ## 0. Establish the deployment shape first — [TCP-mysql] + [shell-only — probe first]
 
 Everything branches on this. Confirm which shape you are on and whether a shell exists, per [../reference/stack-and-runtime.md](../reference/stack-and-runtime.md) and [../reference/shell-access.md](../reference/shell-access.md):
@@ -38,7 +42,8 @@ Both should be `https://…`. On **Shape A** these are re-asserted from `WORDPRE
 ## 2. Close user / login enumeration — [HTTP] detect, recommend-and-route fix
 
 ```bash
-curl -sI "http://${WORDPRESS_HOST}/?author=1" | grep -i '^location:'      # leaks the login slug if it redirects to /author/<slug>/
+# X-Clouve-Standin: wordpress on the first answer ⇒ a stand-in answers, and these say nothing about WordPress: stop (Preconditions).
+curl -sI "http://${WORDPRESS_HOST}/?author=1" | grep -iE '^(location|x-clouve-standin):' # leaks the login slug if it redirects to /author/<slug>/
 curl -s  "http://${WORDPRESS_HOST}/wp-json/wp/v2/users" | head -c 300     # a JSON user array ⇒ enumerable
 curl -s  "http://${WORDPRESS_HOST}/?rest_route=/wp/v2/users" | head -c 300 # plain-permalink fallback for the same check
 ```
@@ -52,6 +57,7 @@ If either leaks usernames, the site hands an attacker half of every credential. 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' "http://${WORDPRESS_HOST}/xmlrpc.php"
 # 405 ⇒ enabled/reachable (brute-force amplification + pingback DoS surface). 403/404 ⇒ blocked.
+# 503 ⇒ neither: if `curl -sI` shows X-Clouve-Standin: wordpress, a stand-in answers; stop (Preconditions).
 ```
 
 If it is live and the site does not need XML-RPC (no legacy mobile app, no Jetpack feature depending on it), recommend disabling it. Only a **web-server block** is a complete disable (file/config channel); the `xmlrpc_enabled` filter is partial. If XML-RPC *is* needed, route to a login-limiter instead. Full detail and the exact server snippets are in [../reference/security.md → `xmlrpc.php`](../reference/security.md).
@@ -94,6 +100,7 @@ Make the web server refuse to run PHP under `wp-content/uploads/` (Apache `php_a
 
 ```bash
 curl -s "http://${WORDPRESS_HOST}/" | grep -i '<meta name="generator"'    # core version, if not stripped
+# No line can also mean a stand-in answers: check for X-Clouve-Standin: wordpress first (Preconditions).
 ```
 
 - **Core:** Shape A is image-pinned — a bump goes through the deploy, never `wp core update` in-container. Route. (See [upgrade.md](../reference/upgrade.md) / [upgrade-wordpress.md](upgrade-wordpress.md).)
@@ -102,6 +109,7 @@ curl -s "http://${WORDPRESS_HOST}/" | grep -i '<meta name="generator"'    # core
 ## 9. Sanity-check the public surface — [HTTP]
 
 ```bash
+# X-Clouve-Standin: wordpress in any answer ⇒ a stand-in answers, not WordPress: stop (Preconditions).
 curl -sI "http://${WORDPRESS_HOST}/"            # 200
 curl -sI "http://${WORDPRESS_HOST}/wp-login.php" # 200, serves the login form
 curl -sI "http://${WORDPRESS_HOST}/wp-config.php" # must NOT return PHP source; expect 200 empty / 403 / 500 — never readable text

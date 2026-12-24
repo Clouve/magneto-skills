@@ -21,8 +21,9 @@
 #                         database cannot be asked.
 # ls_answer_sets          prints how many answer sets the active surveys hold, all of them together
 # ls_encrypted_samples    prints a few values that the database holds encrypted, one per line, as stored: the
-#                         SMTP password, encrypted participant fields, the passwords Clouve's SuiteCRM plugin
-#                         stores (Customer Kit), encrypted answers. They are what
+#                         SMTP password, encrypted participant fields, the secret Clouve's SuiteCRM plugin
+#                         stores (the Customer Kit link's client secret, and an older image's while a site
+#                         still has them), encrypted answers. They are what
 #                         lib/keys-probe.php tests a security.php against. Nothing is decrypted here.
 # ls_keys_probe FILE      prints ok, wrong, untested or nokeys: whether the keys in FILE read those values
 # ls_recover_dead_backup  cleans up after a backup that died (its process was killed, the container was stopped):
@@ -177,11 +178,13 @@ ls_encrypted_samples() {
         done
         [ "${n}" -lt 6 ] || break
     done < <(ls_sql "SELECT sid, tokenencryptionoptions FROM $(ls_table surveys) WHERE tokenencryptionoptions LIKE '%\"enabled\":\"Y\"%' ORDER BY sid DESC LIMIT 20" 2> /dev/null)
-    # The settings Clouve's SuiteCRM plugin stores encrypted (Customer Kit): each is a JSON string.
+    # The settings Clouve's SuiteCRM plugin stores encrypted (Customer Kit): each is a JSON string. From 5.0.3 that is
+    # the link's client secret. A site from before has the older ones: a 5.0.3 start removes the two passwords and
+    # keeps the older client's secret, for a way back.
     # --raw: without it the client doubles the backslashes that JSON puts before each slash.
     while IFS= read -r value; do
         [ -z "${value}" ] || printf '%s\n' "${value}"
-    done < <("${db_client[@]}" -N -B --raw "${db_name}" -e "SELECT s.value FROM $(ls_table plugin_settings) s JOIN $(ls_table plugins) p ON p.id = s.plugin_id WHERE p.name = 'SuiteCRMIntegration' AND s.model IS NULL AND s.\`key\` IN ('suitecrm_admin_password', 'suitecrm_db_password', 'oauth_client_secret') AND s.value IS NOT NULL AND s.value NOT IN ('', '\"\"', 'null')" 2> /dev/null)
+    done < <("${db_client[@]}" -N -B --raw "${db_name}" -e "SELECT s.value FROM $(ls_table plugin_settings) s JOIN $(ls_table plugins) p ON p.id = s.plugin_id WHERE p.name = 'SuiteCRMIntegration' AND s.model IS NULL AND s.\`key\` IN ('oauth_cc_client_secret', 'suitecrm_admin_password', 'suitecrm_db_password', 'oauth_client_secret') AND s.value IS NOT NULL AND s.value NOT IN ('', '\"\"', 'null')" 2> /dev/null)
     # Answers to questions marked as encrypted, in surveys that are active.
     n=0
     while IFS=$'\t' read -r sid qid; do

@@ -10,7 +10,7 @@ Append an entry when you discover any of the following:
 
 - **Non-obvious behaviour** that surprised you and could bite the next session if it surprised you again.
 - **Version-specific facts** about gibbon v30.x that upstream docs do not surface clearly.
-- **Environment quirks** of the Clouve packaging — Docker compose vs. Kubernetes differences, [update-config.sh](../image/installer/update-config.sh) edge cases, MySQL 8.0 default-charset interactions, the gibbon-cron wrapper, the SSH-as-`clouve-ops` channel.
+- **Environment quirks** of the Clouve packaging — Docker compose vs. Kubernetes differences, `apps/gibbon/image/installer/update-config.sh` (in Clouve's magneto repo) edge cases, MySQL 8.0 default-charset interactions, the gibbon-cron wrapper, the SSH-as-`clouve-ops` channel.
 - **Workflow patterns** the user has confirmed at least twice — the verified shape of a recurring response.
 - **Corrections** to anything elsewhere in the skill — fix the original file *in place*, then drop a one-line stub here pointing at the change so future sessions notice the update.
 

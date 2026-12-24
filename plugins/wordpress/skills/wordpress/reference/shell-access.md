@@ -47,6 +47,7 @@ Shape caveats:
 `curl` to the WordPress sibling on port 80. On Shape B it is your only window into PHP-land, so use it hard. On Shape A it is still the quickest check of what users see:
 
 ```bash
+# X-Clouve-Standin: wordpress in any answer ⇒ a stand-in answers, not WordPress: stop (troubleshooting.md § When a stand-in answers).
 # Status of the front page and the login page:
 curl -sI "http://${WORDPRESS_HOST}/"
 curl -sI "http://${WORDPRESS_HOST}/wp-login.php"
@@ -61,7 +62,7 @@ curl -s "http://${WORDPRESS_HOST}/feed/" | grep -o '<generator>[^<]*</generator>
 curl -sI "http://${WORDPRESS_HOST}/wp-content/themes/twentytwentyfive/style.css"
 
 # Kick wp-cron on a quiet site (state-changing — announce before running):
-curl -s "http://${WORDPRESS_HOST}/wp-cron.php?doing_wp_cron" -o /dev/null
+curl -s --max-time 90 "http://${WORDPRESS_HOST}/wp-cron.php?doing_wp_cron" -o /dev/null
 ```
 
 Note that you probe the sibling over plain HTTP on :80 while real users arrive through the TLS-terminating ingress — a canonical redirect to `https://` on your direct probe can be normal, not a bug. See [troubleshooting.md](troubleshooting.md#redirect-loop) before diagnosing loops.

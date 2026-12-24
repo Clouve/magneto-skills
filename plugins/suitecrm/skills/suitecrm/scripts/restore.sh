@@ -60,7 +60,7 @@
 #   7. Remove the marker (and RESTORE-IN-PROGRESS in the backups folder, the name an earlier version used).
 # A failure after the start ends with exit 4 and keeps the marker and the hold, and the output names the step.
 # Run the restore again, of this backup or of the one taken just before it. Running it again is always safe,
-# also after the container restarted: when the container waits for the marker (PID 1 is not Apache then), the
+# also after the container restarted: when the container waits for the marker (Apache isn't serving then), the
 # restore skips the check that the app answers, and the container finishes its start once the marker is gone.
 # In a container that is still starting a restore does not start (exit 75): the start-up may be about to
 # install or upgrade. It starts there only to finish a restore that was cut off, or when the image says that it
@@ -621,7 +621,7 @@ echo "SuiteCRM keeps this deployment's database settings and its address (${site
 echo "As of the backup, this is waiting: $(count_noun "${q_waiting}" "campaign email" "campaign emails") in the queue (${q_due} due now), $(count_noun "${q_flows}" "active workflow that runs" "active workflows that run") on a schedule or on all records, and $(count_noun "${q_reports}" "active scheduled report" "active scheduled reports")."
 echo "The scheduler is held (${sc_scheduler_hold} is there), so none of that has started. Email that went out after the backup was made would go out a second time. Show the user what is waiting (scheduler.sh queued). The scheduler stays held until the user says to release it: scheduler.sh release --yes-release."
 if [ "${pid1}" != apache2 ]; then
-    echo "SuiteCRM's container was waiting for this restore (PID 1 is ${pid1:-unknown}, not Apache), so whether the app answers was not checked. The container finishes its start by itself now that the marker is gone: upgrade-state.sh shows the state, and verify-health.sh checks SuiteCRM once it is up."
+    echo "SuiteCRM's container was waiting for this restore (it runs ${pid1:-its start-up}, not Apache), so whether the app answers was not checked. The container finishes its start by itself now that the marker is gone: upgrade-state.sh shows the state, and verify-health.sh checks SuiteCRM once it is up."
 fi
 echo "Check it with verify-health.sh, and run repair.sh (a dry run) to see that the database and the files match."
 exit 0

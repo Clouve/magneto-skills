@@ -24,6 +24,7 @@
 #   scheduler.sh status
 #   scheduler.sh queued
 #   scheduler.sh release [--yes-release]
+#   scheduler.sh wait-pass <last run>
 #   scheduler.sh run-once
 #
 #   status    one JSON document: whether the scheduler is held ("held": true, false, or null when that is not
@@ -37,7 +38,17 @@
 #   release   without --yes-release it changes nothing: it prints what a release would start, as plain lines,
 #             and says so (exit 64). Show those numbers to the user. With --yes-release, after the user's yes,
 #             it removes the hold file, has the image switch its scheduler setting on, and prints the same
-#             numbers as what starts now. From then on every active scheduled job runs.
+#             numbers as what starts now. From then on every active scheduled job runs. It then waits up to 75
+#             seconds for the scheduler's first pass (less when its own steps were slow, so that the whole release
+#             ends within 90 seconds) and says when it ran, so that verify-health.sh run next
+#             sees that pass and not the last run from before the hold (a restored database's last run can be
+#             hours old). A pass after a restore, or on a busy machine, can take longer (SuiteCRM records a run
+#             only when a job of it ends well): then it says it is still waiting and gives the wait-pass command
+#             that waits up to 75 seconds more. No command here waits longer than that, so each one ends well
+#             inside the 2 minutes the AI Assistant's Bash tool gives a command (D503-918).
+#   wait-pass waits up to 75 seconds more for the first pass after a release: <last run> is what release's
+#             "Still waiting" line gives (the newest last run from before the release, or none). It says when
+#             the pass ran, or that it is still waiting, with the same command again. Refused while held.
 #   run-once  one scheduler pass by hand (bin/console schedulers:run), for a check after a fix. Refused while
 #             the scheduler is held.
 #
@@ -48,7 +59,7 @@
 #
 # Env vars read: SUITECRM_HOST (through run-in-suitecrm.sh, which also loads the ops password).
 #
-# Exit codes: 0 done; 64 usage, the yes is missing, or run-once while held; 2 the hold could not be removed, the
+# Exit codes: 0 done; 64 usage, the yes is missing, or run-once or wait-pass while held; 2 the hold could not be removed, the
 # image's setting could not be read or switched on, or the state folder is not trusted; 70, 75, 255 from
 # run-in-suitecrm.sh.
 
@@ -61,14 +72,17 @@ usage() {
 Usage: scheduler.sh status
        scheduler.sh queued
        scheduler.sh release [--yes-release]
+       scheduler.sh wait-pass <last run>
        scheduler.sh run-once
 
 status shows whether SuiteCRM's scheduled jobs and Messenger worker run and what they did. queued shows what
 a held scheduler would start. release without --yes-release prints what would start and changes nothing; with
 it (after the user's yes) it removes the hold file, has the image switch its scheduler setting on, and prints
-what starts. run-once runs one scheduler pass by hand, and is refused while the scheduler is held.
+what starts, then waits up to 75 seconds for the scheduler's first pass. wait-pass, given the last run that
+release's "Still waiting" line names, waits up to 75 seconds more. run-once runs one scheduler pass by hand. wait-pass and
+run-once are refused while the scheduler is held.
 
-Exit codes: 0 done; 64 usage, no yes, or run-once while held; 2 the hold could not be removed, the image's
+Exit codes: 0 done; 64 usage, no yes, or run-once or wait-pass while held; 2 the hold could not be removed, the image's
 setting could not be read or switched on, or the image's state folder is not trusted; 70 the script crashed;
 75 SuiteCRM is being installed or upgraded; 255 ssh failed.
 USAGE
@@ -103,6 +117,30 @@ read_hold() {
     esac
 }
 
+# The longest one command waits for the scheduler's first pass, and the most a release may take with that wait: well
+# inside the 2 minutes the AI Assistant's Bash tool gives a command (D503-918). A release whose own steps were slow
+# waits that much less, and no less than min_wait.
+pass_wait=75
+release_budget=90
+min_wait=5
+
+# wait_pass BEFORE SECONDS: waits up to SECONDS for the first pass after BEFORE (what last-run printed before the
+# release) and says what it found: when the pass ran, that it could not check, or that it is still waiting, with the
+# command that waits more. Always exit 0 from here: the release itself is done.
+wait_pass() {
+    local before=$1 seconds=$2 waited wait_rc first
+    waited="$("${run}" php scheduler.php wait-pass "${before}" "${seconds}")"
+    wait_rc=$?
+    first="$(sed -n 's/^first_pass=//p' <<< "${waited}" | head -n 1)"
+    if [ "${wait_rc}" -ne 0 ] || [ -z "${first}" ]; then
+        echo "The release could not check for the scheduler's first pass. scheduler.sh status shows when a scheduled job last ran."
+    elif [ "${first}" != none ]; then
+        echo "The scheduler's first pass after the release ran at ${first} UTC."
+    else
+        echo "Still waiting for the scheduler's first pass: no scheduled job has run since the release (this waited ${seconds} seconds). To keep waiting, run scheduler.sh wait-pass '${before}' (it waits up to ${pass_wait} seconds more). Until a job runs, verify-health.sh warns about the scheduler."
+    fi
+}
+
 case "${1:-}" in
     -h | --help) usage; exit 0 ;;
     status)
@@ -116,6 +154,7 @@ case "${1:-}" in
         exec "${run}" php scheduler.php queued
         ;;
     release)
+        started=${SECONDS}
         if [ "${2:-}" != --yes-release ] || [ "$#" -ne 2 ]; then
             "${run}" php scheduler.php queued-text before
             rc=$?
@@ -145,6 +184,9 @@ case "${1:-}" in
             msg "what is waiting could not be read (exit ${rc}), so the scheduler was not released. Nothing was changed."
             exit "${rc}"
         fi
+        # The newest last run before the release: once it changes, the first pass has run.
+        before="$("${run}" php scheduler.php last-run)"
+        before_rc=$?
         result="$("${run}" admin release-scheduler)" || exit $?
         done_file="$(sed -n 's/^hold_file=//p' <<< "${result}" | head -n 1)"
         done_setting="$(sed -n 's/^setting=//p' <<< "${result}" | head -n 1)"
@@ -159,8 +201,36 @@ case "${1:-}" in
         esac
         printf '%s\n' "${queue}"
         case " ${also} " in
-            *' loops-paused '*) echo "Nothing starts yet, though: staff's pause file tmp/clouve-backup/loops-paused is still there, and the scheduler runs no job until Clouve support removes it." ;;
+            *' loops-paused '*)
+                echo "Nothing starts yet, though: staff's pause file tmp/clouve-backup/loops-paused is still there, and the scheduler runs no job until Clouve support removes it."
+                exit 0
+                ;;
         esac
+        if [ "${before_rc}" -ne 0 ]; then
+            echo "The release could not check for the scheduler's first pass. scheduler.sh status shows when a scheduled job last ran."
+            exit 0
+        fi
+        left=$((release_budget - (SECONDS - started)))
+        [ "${left}" -le "${pass_wait}" ] || left=${pass_wait}
+        [ "${left}" -ge "${min_wait}" ] || left=${min_wait}
+        wait_pass "${before}" "${left}"
+        exit 0
+        ;;
+    wait-pass)
+        if [ "$#" -ne 2 ] || ! [[ "$2" =~ ^(none|[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2})$ ]]; then
+            msg "wait-pass takes the last run that release's \"Still waiting\" line gives: none, or a time such as '2026-12-21 10:00:00'"
+            exit 64
+        fi
+        read_hold
+        if [ "${hold}" = yes ] || [ "${setting}" = off ] || [ "${hold}" = unknown ] || [ "${setting}" = unknown ]; then
+            msg "refused: the scheduler is held, or whether it is held is not known (scheduler.sh status says which), so there is no first pass to wait for. scheduler.sh release lets it go with --yes-release after the user's yes."
+            exit 64
+        fi
+        if [ -n "${also}" ]; then
+            msg "refused: the image runs no scheduled job for now (${also// /, }), so there is no first pass to wait for: scheduler.sh status says why. That is a request to Clouve support."
+            exit 64
+        fi
+        wait_pass "$2" "${pass_wait}"
         exit 0
         ;;
     run-once)

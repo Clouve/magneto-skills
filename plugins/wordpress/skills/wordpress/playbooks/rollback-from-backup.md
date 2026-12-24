@@ -9,6 +9,7 @@ What comes back depends on your channels. On Shape A, with a working shell and a
 - [ ] **Backup dump in hand** with its manifest ([reference/backup-restore.md](../reference/backup-restore.md)); you know whether a `wp-content/` archive exists too (the manifest's `wp_content_covered` line says).
 - [ ] **Env names discovered** (`compgen -e | grep -iE 'wordpress|mysql|maria|host'`, and `clv-secret --list | grep -iE 'wordpress|mysql|maria|host'` for the passwords); examples assume `WORDPRESS_DB_*`, `WORDPRESS_HOST=wordpress`, default `wp_` prefix.
 - [ ] **Channel inventory done** — SSH probe run. It should pass on Shape A; on Shape B you have TCP + HTTP only.
+- [ ] **No stand-in answers** (Shape A): [scripts/verify-health.sh](../scripts/verify-health.sh) shows no stand-in. While one answers (every answer has the header `X-Clouve-Standin: wordpress`), the site is stopped for Clouve support or still being set up: restore nothing yourself, and follow [When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers).
 - [ ] **Version fit known**: the dump's `db_version` vs the running code (case matrix in step 4). `zgrep -A2 "option_name.*db_version" backup.sql.gz` or read it after import.
 - [ ] **User ack recorded** — per the gates in [SKILL.md → Safety gates](../SKILL.md#safety-gates-enforce-these-in-every-flow): print the exact restore command, spell out the data-loss window (backup timestamp → now), and wait for the literal phrase `yes, I understand this is irreversible`.
 
@@ -25,6 +26,7 @@ MYSQL_PWD="${WORDPRESS_DB_PASSWORD:-$(clv-secret WORDPRESS_DB_PASSWORD)}" mysqld
     --single-transaction --quick --no-tablespaces --default-character-set=utf8mb4 \
     "$WORDPRESS_DB_NAME" | gzip > "$out/db-broken.sql.gz"
 
+# X-Clouve-Standin: wordpress in homepage-headers.txt ⇒ a stand-in answers, not WordPress: stop (Preconditions).
 curl -sSI "http://${WORDPRESS_HOST}/" > "$out/homepage-headers.txt"
 curl -sS  "http://${WORDPRESS_HOST}/feed/" | grep -o '<generator>[^<]*</generator>' > "$out/generator.txt" || true
 MYSQL_PWD="${WORDPRESS_DB_PASSWORD:-$(clv-secret WORDPRESS_DB_PASSWORD)}" mysql -h "$WORDPRESS_DB_HOST" -u "$WORDPRESS_DB_USER" "$WORDPRESS_DB_NAME" -sN \
@@ -120,9 +122,11 @@ UNION ALL SELECT 'wp_postmeta', COUNT(*) FROM wp_postmeta;
 
 ```bash
 # [HTTP] home, login, one permalink, one media URL (from a recent attachment guid):
-curl -sSI "http://${WORDPRESS_HOST}/" | head -1
-curl -sSI "http://${WORDPRESS_HOST}/wp-login.php" | head -1
+curl -sSI "http://${WORDPRESS_HOST}/" | grep -iE '^(HTTP|X-Clouve-Standin)'
+curl -sSI "http://${WORDPRESS_HOST}/wp-login.php" | grep -iE '^(HTTP|X-Clouve-Standin)'
 ```
+
+`/wp-login.php` must answer 200 with no `X-Clouve-Standin` header. With that header, a stand-in answers instead of WordPress: the restored site stopped at its start for Clouve support, and the rollback isn't done. Follow [When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers).
 
 Have the user log in and open a post they remember from *before* the backup window — content they added *after* it should be gone (that is the rollback working, not a bug — but confirm it matches the window you told them).
 

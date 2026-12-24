@@ -2,7 +2,7 @@
 name: limesurvey
 description: Safely run a LimeSurvey 7 survey site on Clouve over the clouve-ops SSH channel. It drafts surveys from a plain description and leaves them inactive for review, manages admin accounts, permissions and participant lists, sends invitations and reminders only after a yes, exports and summarizes responses, checks email settings, registers themes and plugins, backs up, restores and diagnoses. Use when the user runs the Clouve LimeSurvey app or the survey side of the Customer Kit, or mentions "LimeSurvey", surveys, questionnaires, participants, access codes, invitations, responses, `.lss` or `.lsa` files, RemoteControl, `console.php` or `lime_*` tables. Do not use for SuiteCRM itself, for other survey tools, or for generic PHP, Apache or MySQL questions that aren't tied to a LimeSurvey instance.
 type: devops
-version: 0.1.5
+version: 0.1.6
 authoredAgainst: limesurvey v7.10.0
 ---
 
@@ -26,7 +26,7 @@ Use it when the user runs the Clouve LimeSurvey app or the survey side of the Cu
 |---|---|
 | Works out of the box | Drafting a survey from a description and importing it as an inactive draft; listing surveys, groups and questions; participant lists; admin accounts, roles on a survey and temporary passwords; exports and summaries of responses; reading the email settings; survey files in and out; backups; the state of an install or upgrade; health checks and diagnosis |
 | Needs the customer first | Email (the admin brings their own mail server and types its details into LimeSurvey's own form), invitations and reminders (working email, and the admin's yes), activating a survey, changing or deleting anything, restoring a backup (the admin's yes), a theme or plugin (the admin uploads it), custom domains and plan changes (on the Clouve dashboard) |
-| Not available on this deployment | Bounce processing (the image has no PHP `imap` extension), LimeSurvey's in-app updater (ComfortUpdate is off: the version comes from the image), email through PHP's `mail()` (the image has no sendmail program, so only SMTP delivers), reading the container's stdout logs, restarting the pod or a container, changing CPU, memory or disk |
+| Not available on this deployment | Bounce processing (the image has no PHP `imap` extension), LimeSurvey's in-app updater (ComfortUpdate is off: the version comes from the image), email through PHP's `mail()` (the image has no sendmail program, so only SMTP delivers), reading the container's log, restarting the pod or a container, changing CPU, memory or disk |
 
 For the middle row, tell the user what they have to do and walk them through it: [playbooks/set-up-email.md](playbooks/set-up-email.md), [playbooks/activate-and-invite.md](playbooks/activate-and-invite.md), [playbooks/install-a-theme-or-plugin.md](playbooks/install-a-theme-or-plugin.md). For the last row, say it isn't available here instead of trying.
 
@@ -110,7 +110,7 @@ Don't fight these:
 - `application/config/allowed_hosts.php`. The image keeps `localhost` and the public address's host in it and leaves other entries alone. LimeSurvey answers 400 on the admin pages for a host that isn't listed.
 - The folder `/var/www/html/clouve/`. It holds the image's state files, the backup an upgrade keeps and this skill's backups. It belongs to root and is closed to everyone else, and Apache never serves it. Don't create, edit or remove anything in it except through the skill's scripts. The scripts read and write it only while it is root's own folder. If something replaced it, they stop and say so, and the image moves the stranger aside as `clouve.untrusted-<time>` at its next start. Putting such a folder back is a step for Clouve support, never for you.
 - The in-app updater. It is switched off in the image's `version.php`. Don't switch it on.
-- Apache. It is PID 1. Never restart or stop it: `apache2ctl restart` and `kill -HUP 1` signal every process in the container.
+- Apache. It is the container's main process: PID 1, or the child of tini when tini is PID 1. Never restart or stop it: `apache2ctl restart` and `kill -HUP 1` signal every process in the container.
 
 A start also finishes what was cut off. An install or an upgrade that a restart interrupted is picked up at the next start. Until Apache is up, the container answers with a short stand-in page, and the skill's scripts refuse with exit 75. That page shows while an install or an upgrade runs, and also while a start waits for the database, before any state is written. An upgrade that fails is undone, the old version starts again with its data, and upgrade-state.sh says so, with the image's reason.
 

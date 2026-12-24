@@ -14,10 +14,15 @@ Use this playbook when the user reports the WordPress site is erroring — an HT
 
 ```bash
 curl -sI "http://${WORDPRESS_HOST}/"
+# X-Clouve-Standin: wordpress         ← a stand-in answers, not WordPress: see below, whatever the status
 # HTTP/1.1 500 Internal Server Error  ← the symptom (blank body OR the "critical error" page)
-# HTTP/1.1 503 Service Unavailable    ← likely maintenance mode — different problem; see Step 0.5
+# HTTP/1.1 503 Service Unavailable    ← with no X-Clouve-Standin header: likely maintenance mode — different problem; see Step 0.5
 # HTTP/1.1 200 OK                     ← site is up. The user may be wrong, or the problem is partial.
 ```
+
+Read the headers before the status. While WordPress is stopped for Clouve support, or while its first install runs, a stand-in answers on port 80 instead of WordPress. It answers `/` with `200` and the page "WordPress needs Clouve support" or "WordPress is being set up", and every other path with `503`, each with the header `X-Clouve-Standin: wordpress`. That 503 isn't WordPress's error or maintenance mode, and this playbook doesn't apply: run no wp-cli or file fix, and change no option. Run `scripts/verify-health.sh`, which says which page answers.
+- **Stopped.** Read the note with `sudo cat /var/www/html/.clouve-state/needs-attention` over the clouve-ops channel, tell the user its reason, and never remove it. Clouve support repairs or restores the site ([When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers)).
+- **Being set up.** The first install is still running. Tell the user, and check again in a few minutes.
 
 Body matters as much as status:
 
@@ -62,8 +67,9 @@ Read the pattern:
 
 | Pattern | Meaning | Next |
 |---|---|---|
+| `/` 200, every other path 503 | A stand-in, when the headers carry `X-Clouve-Standin: wordpress` (Step 0), not WordPress | Stop: [When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers) |
 | Static asset 200, all PHP 500 | PHP-level fatal on every request — plugin/theme code loaded on each page, or `wp-config.php` | Step 3, then 4 |
-| Static asset 404 | Broken/incomplete file tree (Shape A: the entrypoint's 5s extraction race) | [reference/troubleshooting.md](../reference/troubleshooting.md#pod-is-running-but-the-site-is-broken-shape-a-boot-half-failures) |
+| Static asset 404 | An incomplete copy of WordPress's files | [reference/troubleshooting.md](../reference/troubleshooting.md#pod-is-running-but-the-site-is-broken-shape-a) |
 | Front 500, `/wp-login.php` 200 | Theme or a front-end-only plugin — login uses neither theme | Step 5 first, then 4 |
 | `/wp-admin/` 500, front 200 | Admin-only plugin code | Step 4, reactivation via UI won't work — note it |
 | Everything refused / timeout | Web container down — not a 500 | Escalate (platform) |
@@ -100,7 +106,7 @@ With a shell (Shape A), prefer `wp.sh plugin deactivate --all --skip-plugins --s
    ```sql
    UPDATE wp_options SET option_value='a:0:{}' WHERE option_name='active_plugins';
    ```
-3. Re-probe **[HTTP]**: `curl -sI "http://${WORDPRESS_HOST}/"`.
+3. Re-probe **[HTTP]**: `curl -sI "http://${WORDPRESS_HOST}/"`. A `200` with `X-Clouve-Standin: wordpress` is a stand-in, not a recovered site: stop, as in Step 0.
    - **Site recovers** → a plugin is the cause. Do **not** rebuild the serialized array by hand to bisect ([SKILL.md](../SKILL.md) principle 6) — either restore the exact saved string in one gated `UPDATE` (known value, safe) once the user accepts the broken state back, or (better) have the user log into `/wp-admin` now and reactivate plugins **one at a time via the UI** until the culprit reveals itself.
    - **Still 500** → restore the saved value (gated, exact bytes) and move to Step 5.
 

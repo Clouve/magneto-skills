@@ -9,11 +9,15 @@
 #   <prefix>-agent-<id>  the Magneto Agent's stand-in: the sibling settings in its login shells, a fake
 #                        clv-secret, and the plugin mounted read-only at /clouve/skills/suitecrm/plugin
 # on the network <prefix>-net-<id>, with one volume for the app and one for the database. No host port is
-# published and nothing is pushed. Every name starts with SC_STACK_PREFIX (default lsb-scs), and
+# published and nothing is pushed. Every name starts with SC_STACK_PREFIX, and
 # sc_stack_down removes exactly what sc_stack_up made.
 #
 # Settings (environment):
-#   SC_STACK_PREFIX      name prefix (default lsb-scs)
+#   SC_STACK_PREFIX      name prefix of the containers, networks and volumes. The default, lsb-scs-<PID of the test that
+#                        sources this>, is one run's own, so two runs on one machine keep apart (D503-1182). To use a
+#                        stack that a run left up (SC_TEST_REUSE), give its prefix: SC_STACK_PREFIX=lsb-scs-<its PID>.
+#   SC_STACK_IMAGE_PREFIX  the prefix of the images built here: SC_STACK_PREFIX when that is given, else lsb-scs, whose
+#                        images are built once and shared by every run that gives no prefix
 #   SC_STACK_BASE_IMAGE  the plain SuiteCRM 8.10.2 image the stand-in is built on
 #                        (default lsres-suitecrm:8.10.2-php8.3)
 #   SC_STACK_APP_IMAGE   use this image for the app as it is (Clouve's real SuiteCRM image), and build no stand-in
@@ -31,7 +35,8 @@
 # The passwords are made up here and are the same for every run; they are exported as SC_PW_* for the tests'
 # sweeps and never printed.
 
-SC_STACK_PREFIX="${SC_STACK_PREFIX:-lsb-scs}"
+SC_STACK_IMAGE_PREFIX="${SC_STACK_IMAGE_PREFIX:-${SC_STACK_PREFIX:-lsb-scs}}"
+SC_STACK_PREFIX="${SC_STACK_PREFIX:-lsb-scs-$$}"
 SC_STACK_BASE_IMAGE="${SC_STACK_BASE_IMAGE:-lsres-suitecrm:8.10.2-php8.3}"
 SC_STACK_DB_IMAGE="${SC_STACK_DB_IMAGE:-mariadb:12.3}"
 SC_STACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,7 +50,7 @@ SC_ADMIN_USER='owner@example.test'
 SC_SITE_URL='https://crm.example.test'
 
 sc_stack_app_image() {
-    if [ -n "${SC_STACK_APP_IMAGE:-}" ]; then printf '%s' "${SC_STACK_APP_IMAGE}"; else printf '%s' "${SC_STACK_PREFIX}-suitecrm-standin:8.10.2"; fi
+    if [ -n "${SC_STACK_APP_IMAGE:-}" ]; then printf '%s' "${SC_STACK_APP_IMAGE}"; else printf '%s' "${SC_STACK_IMAGE_PREFIX}-suitecrm-standin:8.10.2"; fi
 }
 
 sc_stack_build() {
@@ -57,7 +62,7 @@ sc_stack_build() {
         docker build -q --build-arg "BASE=${SC_STACK_BASE_IMAGE}" -t "$(sc_stack_app_image)" \
             -f "${SC_STACK_DIR}/app.Dockerfile" "${SC_STACK_DIR}" > /dev/null || return 1
     fi
-    docker build -q -t "${SC_STACK_PREFIX}-agent:1" -f "${SC_STACK_DIR}/agent.Dockerfile" "${SC_STACK_DIR}" > /dev/null || return 1
+    docker build -q -t "${SC_STACK_IMAGE_PREFIX}-agent:1" -f "${SC_STACK_DIR}/agent.Dockerfile" "${SC_STACK_DIR}" > /dev/null || return 1
 }
 
 # sc_stack_up ID [app volume to reuse]
@@ -77,11 +82,11 @@ sc_stack_up() {
     docker network create "${SC_NET}" > /dev/null || return 1
     docker volume create "${SC_VOL_APP}" > /dev/null || return 1
     docker volume create "${SC_VOL_DB}" > /dev/null || return 1
-    docker run -d --name "${SC_DB}" --network "${SC_NET}" --network-alias suitecrm-mariadb --memory 1g \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${SC_DB}" --network "${SC_NET}" --network-alias suitecrm-mariadb --memory 1g \
         -e MYSQL_DATABASE=suitecrm -e MYSQL_USER=suitecrm -e "MYSQL_PASSWORD=${SC_PW_DB}" \
         -e "MYSQL_ROOT_PASSWORD=${SC_PW_DBROOT}" -e "CLOUVE_OPS_PASSWORD=${SC_PW_OPS}" \
         -v "${SC_VOL_DB}:/var/lib/mysql" "${SC_STACK_DB_IMAGE}" > /dev/null || return 1
-    docker run -d --name "${SC_APP}" --network "${SC_NET}" --network-alias suitecrm --memory 3g \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${SC_APP}" --network "${SC_NET}" --network-alias suitecrm --memory 3g \
         -e DATABASE_HOST="${SC_DB}" -e DATABASE_PORT=3306 -e DATABASE_NAME=suitecrm -e DATABASE_USER=suitecrm \
         -e "DATABASE_PASSWORD=${SC_PW_DB}" -e "SUITECRM_URL=${SC_SITE_URL}" \
         -e "SUITECRM_ADMIN_USER=${SC_ADMIN_USER}" -e "SUITECRM_ADMIN_PASSWORD=${SC_PW_ADMIN}" \
@@ -91,8 +96,8 @@ sc_stack_up() {
     # (tests/lib/df-volume says why it reports the volume as a disk of its own).
     docker cp -q "${SC_STACK_DIR}/../df-volume" "${SC_APP}:/usr/local/bin/df" || return 1
     docker exec -u root "${SC_APP}" sh -c 'chown root:root /usr/local/bin/df && chmod 755 /usr/local/bin/df' || return 1
-    docker run -d --name "${SC_AGENT}" --network "${SC_NET}" --memory 1g \
-        -v "${SC_STACK_PLUGIN}:/clouve/skills/suitecrm/plugin:ro" "${SC_STACK_PREFIX}-agent:1" > /dev/null || return 1
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${SC_AGENT}" --network "${SC_NET}" --memory 1g \
+        -v "${SC_STACK_PLUGIN}:/clouve/skills/suitecrm/plugin:ro" "${SC_STACK_IMAGE_PREFIX}-agent:1" > /dev/null || return 1
     # The agent's settings and secrets, as its sidecar-env-fetcher would leave them.
     docker exec -i "${SC_AGENT}" bash -c 'cat > /etc/profile.d/clv-sidecar-env.sh' <<EOS || return 1
 export SUITECRM_HOST=${SC_APP}

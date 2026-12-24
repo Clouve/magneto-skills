@@ -48,7 +48,9 @@
 #
 # NOT_RUN lists the commands part 2 leaves out, each with its reason. The test prints them.
 #
-# Settings: see tests/lib/limesurvey-stack.sh. LS_COMMANDS_STATIC_ONLY=1 runs part 1 alone.
+# Settings: see tests/lib/limesurvey-stack.sh. LS_COMMANDS_STATIC_ONLY=1 runs part 1 alone. LS_TEST_PLUGIN_DIR: the
+# real SuiteCRM plugin's folder, for the classes that the stand-in plugin loads. It defaults to the magneto checkout
+# beside this one (../magneto/apps/limesurvey/image/installer/SuiteCRMIntegration).
 #
 # Usage: bash tests/limesurvey-skill-commands.test.sh   (exit 0 = all pass)
 # ============================================================================
@@ -353,6 +355,13 @@ section "3. The fixture"
 # ---------------------------------------------------------------------------
 # shellcheck source=lib/limesurvey-stack.sh
 . "${here}/lib/limesurvey-stack.sh"
+# Checked before the stack starts, so that a missing file ends the run at once.
+plugin_dir="${LS_TEST_PLUGIN_DIR:-${root}/../magneto/apps/limesurvey/image/installer/SuiteCRMIntegration}"
+if [ -z "${LS_TEST_APP_IMAGE:-}" ]; then
+    for f in DataTransformer.php SurveyPlanTrait.php DatabaseSchema.php; do
+        [ -f "${plugin_dir}/classes/${f}" ] || { echo "limesurvey-skill-commands: the SuiteCRM plugin's classes/${f} is not at ${plugin_dir}. Set LS_TEST_PLUGIN_DIR to its folder (magneto's apps/limesurvey/image/installer/SuiteCRMIntegration)" >&2; exit 1; }
+    done
+fi
 command -v docker > /dev/null || { echo "limesurvey-skill-commands: part 2 needs docker" >&2; exit 1; }
 echo "Building the images and starting LimeSurvey (this can take a few minutes the first time) ..."
 ls_stack_images || { echo "limesurvey-skill-commands: could not build the images" >&2; exit 1; }
@@ -402,6 +411,10 @@ if app_root 1 'test -e /clouve/limesurvey/package/plugins/SuiteCRMIntegration' <
 else
     crm=standin
     docker cp -q "${fixtures}/SuiteCRMIntegration" "${app}:/var/www/html/plugins/"
+    # The stand-in loads three of the real plugin's own classes (D503-934), as in limesurvey-scripts.test.sh.
+    for f in DataTransformer.php SurveyPlanTrait.php DatabaseSchema.php; do
+        docker cp -q "${plugin_dir}/classes/${f}" "${app}:/var/www/html/plugins/SuiteCRMIntegration/classes/${f}"
+    done
     app_root 1 'chown -R www-data:www-data /var/www/html/plugins/SuiteCRMIntegration' < /dev/null
     setup "${S}/extensions.sh plugin-activate SuiteCRMIntegration"
     db_sql 1 "insert into lime_survey_crm_sync_log (response_id, survey_id, crm_module, crm_record_id, sync_status) values (1, 987002, 'Leads', 'abc', 'success'), (2, 987002, 'Leads', null, 'failed')"

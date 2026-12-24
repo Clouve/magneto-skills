@@ -20,8 +20,8 @@
 #
 #   Without arguments it prints, one line each:
 #     SuiteCRM version on the volume, and in the image
-#     Start-up     finished (PID 1 is Apache); still running (an install or upgrade is under way); "the
-#                  container is waiting: a restore was cut off (run the restore again)" when PID 1 is not Apache
+#     Start-up     finished (Apache is serving); still running (an install or upgrade is under way); "the
+#                  container is waiting: a restore was cut off (run the restore again)" when Apache isn't serving
 #                  and a restore marker is there; "the container is waiting: the image found a site that it
 #                  must not start as it is" when the image marks that (its stand-in page then says that
 #                  SuiteCRM needs attention); "waiting or still starting" otherwise. Each with the way out.
@@ -135,25 +135,25 @@ fi
 # A state folder the image moved aside because it did not trust it
 aside="$(all moved_aside | sed 's|^|tmp/|' | paste -sd ' ' -)"
 if [ "${pid1}" = apache2 ]; then
-    echo "Start-up: finished (PID 1 is Apache)."
+    echo "Start-up: finished (Apache is serving)."
 elif [ "${marker}" = yes ] || [ "${waiting}" = restoring ]; then
-    echo "Start-up: the container is waiting: a restore was cut off (run the restore again). PID 1 is ${pid1:-unknown}, not Apache${since}. The image keeps only its stand-in page and the SSH channel up while the restore marker is there, and finishes its start by itself once the restore is complete. playbooks/restore-from-backup.md has the steps."
+    echo "Start-up: the container is waiting: a restore was cut off (run the restore again). It runs ${pid1:-its start-up}, not Apache${since}. The image keeps only its stand-in page and the SSH channel up while the restore marker is there, and finishes its start by itself once the restore is complete. playbooks/restore-from-backup.md has the steps."
     if [ -n "${note_line}" ]; then echo "${note_line}"; fi
 elif [ "${waiting}" = attention ] && [ -n "${note_line}" ]; then
-    echo "Start-up: the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. PID 1 is ${pid1:-unknown}, not Apache${since}. The image keeps only its stand-in page, which says that SuiteCRM needs attention, and the SSH channel up. The start goes on by itself once the site is repaired. ${support}"
+    echo "Start-up: the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. It runs ${pid1:-its start-up}, not Apache${since}. The image keeps only its stand-in page, which says that SuiteCRM needs attention, and the SSH channel up. The start goes on by itself once the site is repaired. ${support}"
     echo "${note_line}"
 elif [ "${waiting}" = attention ] && [ -n "${aside}" ] && [ "${dir_state}" = absent ]; then
     # The one wait without a note: the image makes no new state folder while one it moved aside is on the
     # volume, so that staff can put the old one back. The folder's name is the sign.
-    echo "Start-up: the container is waiting: the image set its state folder aside as untrusted (${aside}) and has made no new one. Clouve support has to check it and put it back. PID 1 is ${pid1:-unknown}, not Apache${since}. The image keeps only its stand-in page, which says that SuiteCRM needs attention, and the SSH channel up, and the start goes on by itself once the folder is back. Tell the user, and pass on this report and verify-health.sh's. Leave that folder and every backup as they are."
+    echo "Start-up: the container is waiting: the image set its state folder aside as untrusted (${aside}) and has made no new one. Clouve support has to check it and put it back. It runs ${pid1:-its start-up}, not Apache${since}. The image keeps only its stand-in page, which says that SuiteCRM needs attention, and the SSH channel up, and the start goes on by itself once the folder is back. Tell the user, and pass on this report and verify-health.sh's. Leave that folder and every backup as they are."
 elif [ "${waiting}" = attention ]; then
-    echo "Start-up: the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. PID 1 is ${pid1:-unknown}, not Apache${since}. The image keeps only its stand-in page, which says that SuiteCRM needs attention, and the SSH channel up. What it found is in the container's log, in the line that starts with [clouve-upgrade] FAILED, which only Clouve support can read. The start goes on by itself once the site is repaired. ${support}"
+    echo "Start-up: the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. It runs ${pid1:-its start-up}, not Apache${since}. The image keeps only its stand-in page, which says that SuiteCRM needs attention, and the SSH channel up. What it found is in the container's log, in the line that starts with [clouve-upgrade] FAILED or [clouve-start] STOPPED, which only Clouve support can read. The start goes on by itself once the site is repaired. ${support}"
 elif [ -n "${stamp}" ] || [ "${phase}" = backup ] || [ "${phase}" = upgrade ] || [ "${phase}" = restore ] || [ "${phase}" = as-is ]; then
-    echo "Start-up: still running (PID 1 is ${pid1:-unknown}, not Apache${since}). The image installs and upgrades before Apache starts; the lines below say which."
+    echo "Start-up: still running (it runs ${pid1:-its start-up}, not Apache${since}). The image installs and upgrades before Apache starts; the lines below say which."
 elif [ "$(get image_waits)" = yes ]; then
-    echo "Start-up: waiting or still starting (PID 1 is ${pid1:-unknown}, not Apache${since}). This image marks it when it waits for a person, and it has marked nothing, so this is a start: it waits up to five minutes for the database before it installs, upgrades or starts SuiteCRM. If this line stays for longer, tell the user and Clouve support."
+    echo "Start-up: waiting or still starting (it runs ${pid1:-its start-up}, not Apache${since}). This image marks it when it waits for a person, and it has marked nothing, so this is a start: it waits up to five minutes for the database before it installs, upgrades or starts SuiteCRM. If this line stays for longer, tell the user and Clouve support."
 else
-    echo "Start-up: waiting or still starting (PID 1 is ${pid1:-unknown}, not Apache${since}). A start takes a few minutes: the image waits up to five minutes for the database. If this line stays, the container is waiting: the image found a site it will not start as it is (between two versions with no backup it trusts, for example). It keeps only its stand-in page and the SSH channel up, and has written what it found to the container's log, which only Clouve support can read. ${support}"
+    echo "Start-up: waiting or still starting (it runs ${pid1:-its start-up}, not Apache${since}). A start takes a few minutes: the image waits up to five minutes for the database. If this line stays, the container is waiting: the image found a site it will not start as it is (between two versions with no backup it trusts, for example). It keeps only its stand-in page and the SSH channel up, and has written what it found to the container's log, which only Clouve support can read. ${support}"
 fi
 if [ "${dir_state}" = untrusted ]; then
     echo "State folder: /var/www/html/tmp/clouve-backup is not a folder of root's with mode 700 (it is a link, belongs to another user, or something else is in its place). Nothing in it was read, so the upgrade's state, the scheduler's hold and a restore marker are not known. The image moves such a folder aside at its next start. Looking at what is in it and putting it right is a step for Clouve support, not one to take by yourself: change nothing in it, and tell the user and Clouve support."

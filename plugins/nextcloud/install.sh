@@ -40,6 +40,16 @@
 
 set -u
 
+# The plugin-stager runs this hook with no arguments.
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        echo "Usage: install.sh    (no arguments) Installs the packages that the nextcloud skill's scripts need."
+        exit 0
+        ;;
+    *) echo "[nextcloud/install] this hook takes no arguments; nothing was installed" >&2; exit 64 ;;
+esac
+
 REQUIRED_PACKAGES=(default-mysql-client openssh-client sshpass jq curl openssl)
 
 missing=()

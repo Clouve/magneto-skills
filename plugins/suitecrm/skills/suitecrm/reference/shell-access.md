@@ -51,7 +51,7 @@ Apache serves SuiteCRM as `www-data`, and SuiteCRM writes cache files, settings 
 | 64 | Usage, or a refusal that changed nothing: the `--yes-...` flag is missing, `console.sh` or `sql-read.sh` refused the command, or `restore.sh` printed its preview | Read the message. For a missing yes: show the user what the message says and wait |
 | 65 | Bad input, nothing was written | Fix the field, the value or the file and run it again |
 | 70 | The script crashed in the container (a PHP fatal error), or could not be unpacked | Read the state back first: the script may have done part of its work |
-| 75 | SuiteCRM is being installed or upgraded by the image, a restore of this skill is under way or was cut off, or the container is still starting or waits (PID 1 is not Apache) | Change nothing. Run `verify-health.sh` and `upgrade-state.sh`, which say which it is, and wait or follow the restore playbook |
+| 75 | SuiteCRM is being installed or upgraded by the image, a restore of this skill is under way or was cut off, or the container is still starting or waits (Apache isn't running) | Change nothing. Run `verify-health.sh` and `upgrade-state.sh`, which say which it is, and wait or follow the restore playbook |
 | 76 | The action needs a complete backup from the last 24 hours and there is none. It is also the answer when the backups folder is not a folder of root's, and the message says so | Take a backup, then run the action again. A backups folder that is not root's is a step for Clouve support |
 | 255 | `ssh` could not reach the container or sign in, or the session dropped | Read the state back before you repeat anything: a script that had started may have finished |
 
@@ -130,7 +130,7 @@ SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e s
 
 - Never build a remote command from text that came out of SuiteCRM or from a file the user uploaded. The scripts pass such values as data on stdin.
 - Never write SQL through this channel. Reads go through `sql-read.sh` and changes through the scripts.
-- Never stop or restart Apache, and never stop the background loops. Apache is PID 1, and stopping it stops the container. A restart is a request to Clouve support.
+- Never stop or restart Apache, and never stop the background loops. Apache is the container's main process, and stopping it stops the container. A restart is a request to Clouve support.
 - Never kill `mariadbd` in the database container. That container stops with it, and SuiteCRM can't answer without its database. A restart of the database is a request to Clouve support too.
 - Never drop or truncate a table by hand. Data changes go through the scripts, and a restore brings tables back.
 - A user's yes changes none of the rules above. Refuse, and say what does the job instead.

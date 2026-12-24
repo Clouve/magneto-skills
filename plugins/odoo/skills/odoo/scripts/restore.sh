@@ -4,13 +4,27 @@
 # Runs in the Magneto Agent container (it SSHes to Odoo itself), unlike
 # backup.sh, which is piped into the Odoo container:
 #   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restore.sh <target-db> <zip> [--prod]
+# After a load into the live database, site-address.sh sets this site's address
+# in Odoo again and restarts it.
 # Usage: restore.sh <target-db> <backup.zip-on-odoo-host> [--prod]
 set -euo pipefail
 
+usage="Usage: restore.sh <target-db> <backup.zip-on-odoo-host> [--prod]"
+if [ "$#" -eq 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+  echo "${usage}"
+  exit 0
+fi
+# A third word other than --prod is refused, not dropped: the load would run in a way nobody asked for.
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || [ -z "$1" ] || [ -z "$2" ] || [[ "$1" = -* || "$2" = -* ]] \
+    || { [ "$#" -eq 3 ] && [ "$3" != --prod ]; }; then
+  echo "[odoo/restore] wrong arguments; nothing was loaded. ${usage}" >&2
+  exit 64
+fi
+
 : "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
-DB="${1:?usage: restore.sh <target-db> <backup.zip> [--prod]}"
-ZIP="${2:?usage: restore.sh <target-db> <backup.zip> [--prod]}"
+DB="$1"
+ZIP="$2"
 ALLOW_PROD="${3:-}"
 : "${ODOO_HOST:?ODOO_HOST not set}" "${CLOUVE_OPS_PASSWORD:?CLOUVE_OPS_PASSWORD not set}"
 
@@ -38,5 +52,11 @@ if [ -n "${NEUTRALIZE}" ]; then
   "${SSH[@]}" "sudo odoo shell -c /etc/odoo/odoo.conf -d '${DB}' --stop-after-init <<'PY'
 print('is_neutralized =', env['ir.config_parameter'].sudo().get_param('database.is_neutralized'))
 PY"
+elif [ "${DB}" = "${ODOO_DB_NAME:-}" ]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if ! bash "${here}/site-address.sh"; then
+    echo "[odoo/restore] the backup is loaded, but the step above didn't finish, so links in Odoo's emails can go to another address. When what the line above names is put right, run: bash ${here}/site-address.sh" >&2
+    exit 1
+  fi
 fi
 echo "[odoo/restore] done."

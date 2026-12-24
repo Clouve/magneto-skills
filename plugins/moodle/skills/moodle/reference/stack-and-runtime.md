@@ -1,6 +1,6 @@
 # Stack & Runtime
 
-Moodle 5.3.0's declared requirements come from [public/admin/environment.xml](https://github.com/moodle/moodle/blob/v5.3.0/public/admin/environment.xml) (the `<MOODLE version="5.3">` block, lines 5316–) and [public/version.php](https://github.com/moodle/moodle/blob/v5.3.0/public/version.php). The Clouve image at [apps/moodle/image/Dockerfile](../../../../apps/moodle/image/Dockerfile) pins concrete versions that satisfy them.
+Moodle 5.3.0's declared requirements come from [public/admin/environment.xml](https://github.com/moodle/moodle/blob/v5.3.0/public/admin/environment.xml) (the `<MOODLE version="5.3">` block, lines 5316–) and [public/version.php](https://github.com/moodle/moodle/blob/v5.3.0/public/version.php). The Clouve image at `apps/moodle/image/Dockerfile` (in Clouve's magneto repo) pins concrete versions that satisfy them.
 
 ## Version metadata
 
@@ -24,7 +24,7 @@ From `public/version.php`:
 | Extensions (recommended) | `tokenizer`, `soap`, `exif` | `level="optional"` |
 | PCRE Unicode | optional | `<PCREUNICODE level="optional" />` — recommended for full UTF-8 |
 
-The Clouve image inherits `php:8.3-apache`, which includes all required extensions either built-in or via the standard `docker-php-ext-install` invocations in [apps/moodle/image/Dockerfile](../../../../apps/moodle/image/Dockerfile).
+The Clouve image inherits `php:8.3-apache`, which includes all required extensions either built-in or via the standard `docker-php-ext-install` invocations in `apps/moodle/image/Dockerfile` (in Clouve's magneto repo).
 
 ### Required PHP ini values (operator must enforce)
 

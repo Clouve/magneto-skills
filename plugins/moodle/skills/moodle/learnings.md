@@ -28,7 +28,7 @@ This is a security improvement — pre-5.2 sites that didn't set `$CFG->cronclio
 
 ## 2026-04-28 — DB choice in this skill: agnostic, with MySQL as the implicit default
 
-The Magneto-shipped Moodle uses **MySQL 8.4** (see [apps/moodle/image/mysql/Dockerfile](../../../apps/moodle/image/mysql/Dockerfile) in the magneto repo — `FROM mysql:8.4`). MariaDB ≥10.11 and Postgres ≥16 are also supported by Moodle 5.2 and are preferred by some operators. This skill aims to be DB-agnostic — every SQL example is shown for both engines where syntax differs (e.g. `ON DUPLICATE KEY UPDATE` vs `ON CONFLICT`), and [reference/stack-and-runtime.md](reference/stack-and-runtime.md) documents the support matrix without picking a winner.
+The Magneto-shipped Moodle uses **MySQL 8.4** (see `apps/moodle/image/mysql/Dockerfile` in the magneto repo — `FROM mysql:8.4`). MariaDB ≥10.11 and Postgres ≥16 are also supported by Moodle 5.2 and are preferred by some operators. This skill aims to be DB-agnostic — every SQL example is shown for both engines where syntax differs (e.g. `ON DUPLICATE KEY UPDATE` vs `ON CONFLICT`), and [reference/stack-and-runtime.md](reference/stack-and-runtime.md) documents the support matrix without picking a winner.
 
 When a playbook uses `mysql` or `psql` in a one-liner, default to `mysql` (matching the shipped image). If the tenant is on Postgres, swap mentally.
 

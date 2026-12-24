@@ -57,15 +57,24 @@ A first `1` means locked. A `0` means the manager is open: either step 3 left it
 
 1. Open it, and restart Odoo so it reads `odoo.conf` again (Odoo re-executes itself with the same config). Then wait
    for the database list to answer: `/web/health` can still answer from the old process before the restart lands.
+   Start with the health check, on its own:
+
+   ```bash
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/verify-health.sh
+   ```
+
+   If it says that Odoo is stopped or being set up, change nothing and tell the user what it says
+   ([When a stand-in answers](../reference/stack-and-runtime.md#when-a-stand-in-answers)). When Odoo answers, open the
+   manager. If restart.sh says that nothing was restarted, do step 4.
 
    ```bash
    SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
      "sudo sed -i 's/^list_db = False$/list_db = True/' /etc/odoo/odoo.conf"
-   SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
-     'grep -q odoo /proc/1/cmdline && sudo kill -HUP 1'
-   for i in $(seq 1 30); do
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh
+   end=$((SECONDS + 60))
+   while [ "$SECONDS" -lt "$end" ]; do
      sleep 2
-     curl -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
+     curl --max-time 5 -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
        "http://${ODOO_HOST}:8069/web/database/list" | grep -q '"result"' && break
    done
    ```
@@ -95,29 +104,48 @@ A first `1` means locked. A `0` means the manager is open: either step 3 left it
    ```bash
    SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
      "sudo sed -i 's/^list_db = True$/list_db = False/' /etc/odoo/odoo.conf"
-   SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
-     'grep -q odoo /proc/1/cmdline && sudo kill -HUP 1'
-   for i in $(seq 1 30); do
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh
+   end=$((SECONDS + 60))
+   while [ "$SECONDS" -lt "$end" ]; do
      sleep 2
-     curl -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
+     curl --max-time 5 -s -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","method":"call","params":{}}' \
        "http://${ODOO_HOST}:8069/web/database/list" | grep -q '"error"' && break
    done
+   ```
+
+   If the task was a restore, run this once the manager is closed, because the backup brought its own address for Odoo's
+   emails and links ([restore-and-clone.md](restore-and-clone.md), step 4a). It restarts Odoo once more, which takes a
+   few seconds:
+
+   ```bash
+   bash /clouve/skills/odoo/plugin/skills/odoo/scripts/site-address.sh
    ```
 
    Setting a master password on the page makes Odoo rewrite `odoo.conf`. It writes `list_db = True` in the same form, so the `sed` still matches, but check the count anyway.
 
 A new container writes `odoo.conf` again and locks the manager, so it never stays open past a restart of the container. Don't leave it open past the task either.
 
-### 4. `proxy_mode=True`
+### 4. `proxy_mode = True`: check it, and never write it twice
 
-Without `proxy_mode=True`, Odoo ignores `X-Forwarded-For` and `X-Forwarded-Proto`, which breaks correct IP logging and HTTPS detection.
+Without `proxy_mode = True`, Odoo ignores the `X-Forwarded-*` headers of the proxy in front of it. It takes the site for plain HTTP and every visitor for one client, so ten wrong passwords from one person close the sign-in to everybody for a minute.
 
-```ini
-; In odoo.conf:
-proxy_mode = True
+Clouve's Odoo image writes the line at every start from release 5.0.4, and Clouve's proxy drops what a visitor sends in those headers. Look first (prints a count):
+
+```bash
+SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
+  "sudo grep -cE '^proxy_mode *= *True *$' /etc/odoo/odoo.conf"
 ```
 
-The proxy **must** strip any client-supplied `X-Forwarded-*` headers before appending its own — otherwise an attacker can spoof their IP or claim HTTPS on a plain-HTTP connection.
+`1` means there is nothing to do. With any other count (`0` on an image from before 5.0.4), run this command, which leaves exactly one line however often it runs. Then restart Odoo with `restart.sh`, as in step 3:
+
+```bash
+SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
+  "sudo sed -i -e '/^proxy_mode *=/d' -e 's/^\[options\]$/&\nproxy_mode = True/' /etc/odoo/odoo.conf"
+```
+
+Never add the line any other way. Odoo doesn't start with a key that is in the file twice. On an older image the line lasts until the container starts again, because the start writes the file anew: tell the user that the deployment's Upgrade makes it last.
+
+On an Odoo you run yourself, outside Clouve, set `proxy_mode = True` in `odoo.conf` once. The proxy **must** strip any client-supplied `X-Forwarded-*` headers before appending its own — otherwise an attacker can spoof their IP or claim HTTPS on a plain-HTTP connection.
 
 Nginx configuration:
 
@@ -176,7 +204,7 @@ Expected: an `"error"` with `AccessDenied` in it. A `"result"` with a list of da
 - [ ] `admin_passwd` set and not `'admin'` (step 1).
 - [ ] `list_db = False` and `dbfilter` in `odoo.conf` (step 2; the image writes both).
 - [ ] The manager opened only for one task, and closed again (step 3).
-- [ ] `proxy_mode = True` in `odoo.conf`, and the proxy strips client `X-Forwarded-*`.
+- [ ] `proxy_mode = True` in `odoo.conf`, once (step 4: the image writes it from release 5.0.4, and an older one needs it by hand), and the proxy strips client `X-Forwarded-*` (Clouve's does).
 - [ ] TLS enforced and `Secure; SameSite=Lax` on the session cookie.
 - [ ] The database list answers `"error"` (step 7).
 

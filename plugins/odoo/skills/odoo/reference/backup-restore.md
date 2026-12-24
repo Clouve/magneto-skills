@@ -101,6 +101,10 @@ under another name than `${ODOO_DB_NAME}` takes `-n`, and the copy is dropped on
 - `-f` / `--force`: drops the target DB and removes its filestore directory before loading.
   This is irreversible — the old DB and its files are gone.
 
+A load into `${ODOO_DB_NAME}` brings the backup's `web.base.url`, the address in Odoo's emails and links, or
+`http://localhost:8069` without `--move`. Run `scripts/site-address.sh` after it
+([playbooks/restore-and-clone.md](../playbooks/restore-and-clone.md), step 4a).
+
 **Note (`cli/db.py:232-235`):** `db load` only accepts ZIP files. If given a raw pg_dump
 file it exits with: `"Not a zipped dump file, use pg_restore to restore raw dumps, and
 psql to execute sql dumps or scripts."`

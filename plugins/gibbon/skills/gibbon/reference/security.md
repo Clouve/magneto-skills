@@ -17,11 +17,11 @@ Every file is `0755`. Apache runs as `www-data`. This is the broadest-read + nar
 
 ## Installer lockdown
 
-Gibbon does not ship a "rename `/installer` after install" story. The `installer/` directory stays at `/var/www/html/installer/` forever. It is **protected by the presence of `config.php`**: the installer code itself early-returns if `config.php` already exists and has a valid `$version`. That is the lockdown.
+Gibbon does not ship a "rename `/installer` after install" story. The `installer/` directory stays at `/var/www/html/installer/` forever. From 5.0.3 the image's Apache refuses it: every request under `/installer` gets `403`, whether `config.php` is there or not. On an older image the only lock is Gibbon's own: the installer code returns early if `config.php` already exists and has a valid `$version`.
 
 Implications:
-- Do not delete `/var/www/html/config.php` without a backup; doing so "unlocks" the installer and anyone hitting `/installer/install.php` can re-initialize the DB.
-- If a tenant has a stale `config.php` from a prior instance and it points at a real DB, the installer refuses to run — good. But if `config.php` is empty or syntactically broken, the installer re-opens — bad. A corrupt `config.php` is an installer-re-exposure risk, not just a 500.
+- Never delete `/var/www/html/config.php`. The site stops working, and the next start stops for Clouve support. On an image older than 5.0.3 it also "unlocks" the installer, and anyone hitting `/installer/install.php` can re-initialize the DB.
+- If a tenant has a stale `config.php` from a prior instance and it points at a real DB, the installer refuses to run — good. But on an image older than 5.0.3, an empty or syntactically broken `config.php` opens the installer again, so there a corrupt `config.php` is an installer-re-exposure risk, not just a 500.
 
 ## Authentication & sessions
 
@@ -89,7 +89,7 @@ Each of these can be verified/adjusted from Gibbon's admin UI or from `config.ph
 7. **Review the Admin role's permissions** — Gibbon's shipped `Admin` role is broad. If the tenant has multiple admins, consider a narrower role for day-to-day.
 8. **Lock down the `installer/` directory** — not needed at the apache level; Gibbon's own gate on `config.php` covers it. Verify `config.php` is non-empty and syntactically valid.
 9. **2FA for all admin accounts.** The `passwordPolicyTwoFactor` settings control enforcement scope.
-10. **Cron daemon is running.** `service cron status` in the container. Without it, password-reset emails, behaviour letters, and overdue library notices never fire.
+10. **Accounts of people who have left are closed.** Gibbon lets a person whose end date has passed sign in until their status is Left. The scheduled task that sets it waits for the school's yes, and the health check says how many people it is about ([../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md)).
 
 ## What this skill should and should not do regarding security
 

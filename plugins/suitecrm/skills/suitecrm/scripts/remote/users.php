@@ -25,9 +25,12 @@
  * A change prints what it replaced: was_status, was_admin, roles_before, groups_before, and before and
  * after for role-set and password-rule.
  *
- * Exit codes: 0 done; 64 usage; 65 bad input; 2 SuiteCRM refused, or this script did (the main admin), or
- * the read-back did not match; 3 no such user, role or group; 4 it exists already; 8 the account was made
- * but the email was not sent.
+ * In the Customer Kit, every change to the link's user (limesurvey-link, or its id) and to its role "LimeSurvey link"
+ * is refused, and so is a new user with that login: SuiteCRM's start sets them up at every start.
+ *
+ * Exit codes: 0 done; 64 usage; 65 bad input; 2 SuiteCRM refused, or this script did (the main admin, the
+ * Customer Kit's link), or the read-back did not match; 3 no such user, role or group; 4 it exists already; 8 the
+ * account was made but the email was not sent.
  */
 
 require __DIR__ . '/boot.php';
@@ -52,6 +55,30 @@ function sc_need_user(string $login)
         sc_fail(3, "there is no user \"$login\". users.sh list shows the logins.");
     }
     return $user;
+}
+
+/** Why the Customer Kit's link user is not made or changed here (users.sh and temp-password.sh say the same). */
+function sc_kit_link_refusal(string $login): string
+{
+    return "\"$login\" is the Customer Kit's link to LimeSurvey. SuiteCRM sets it up at every start, so it isn't made or changed here. To check it, follow playbooks/customer-kit-limesurvey-link.md. Nothing was changed.";
+}
+
+/** sc_need_user for a change: stops with exit 2 when the user is the Customer Kit's link (sc_is_kit_link). */
+function sc_need_changeable_user(string $login)
+{
+    $user = sc_need_user($login);
+    if (sc_is_kit_link($user)) {
+        sc_fail(2, sc_kit_link_refusal((string) $user->user_name));
+    }
+    return $user;
+}
+
+/** Stops with exit 2 when the role is the Customer Kit link's role (sc_is_kit_link_role). */
+function sc_refuse_kit_link_role($role): void
+{
+    if (sc_is_kit_link_role($role)) {
+        sc_fail(2, "\"" . html_entity_decode((string) $role->name, ENT_QUOTES) . "\" is the role of the Customer Kit's link to LimeSurvey. SuiteCRM sets it up at every start, so it isn't changed here. To check it, follow playbooks/customer-kit-limesurvey-link.md. Nothing was changed.");
+    }
 }
 
 function sc_role(string $name)
@@ -238,6 +265,9 @@ function sc_check_new_user(array $argv): array
     if ($login === '' || $last === '') {
         sc_fail(64, 'a new user needs a login and a last name');
     }
+    if (strcasecmp($login, SC_KIT_LINK_LOGIN) === 0) {
+        sc_fail(2, sc_kit_link_refusal($login));
+    }
     if (strlen($login) > 60 || preg_match('/[\x00-\x1f]/', $login)) {
         sc_fail(65, 'the login has to be at most 60 characters of text');
     }
@@ -315,9 +345,9 @@ switch ($action) {
         sc_done(['created' => true, 'email_sent' => true] + $view);
 
     case 'set-password':
-        $user = sc_need_user($argv[2] ?? '');
+        $user = sc_need_changeable_user($argv[2] ?? '');
         if (sc_is_main_admin($user, ($argv[3] ?? '-') === '-' ? '' : $argv[3])) {
-            sc_fail(2, "\"{$user->user_name}\" is this deployment's main admin. Its password is the one on the Clouve dashboard, and in the Customer Kit LimeSurvey signs in to SuiteCRM with it. Follow playbooks/regain-admin-access.md. Nothing was changed.");
+            sc_fail(2, "\"{$user->user_name}\" is this deployment's main admin. Its password is the one on the Clouve dashboard. Follow playbooks/regain-admin-access.md. Nothing was changed.");
         }
         if (!empty($user->external_auth_only)) {
             sc_fail(2, "\"{$user->user_name}\" signs in through an outside service (LDAP or SAML), so SuiteCRM keeps no password for it. Nothing was changed.");
@@ -413,7 +443,7 @@ switch ($action) {
 
     case 'deactivate':
     case 'activate':
-        $user = sc_need_user($argv[2] ?? '');
+        $user = sc_need_changeable_user($argv[2] ?? '');
         if ($action === 'deactivate' && sc_is_main_admin($user, ($argv[3] ?? '-') === '-' ? '' : $argv[3])) {
             sc_fail(2, "\"{$user->user_name}\" is this deployment's main admin and stays active. Nothing was changed.");
         }
@@ -431,7 +461,7 @@ switch ($action) {
                 : "The account can't sign in, and a session it had open has ended. Its records stay assigned to it. users.sh activate \"{$user->user_name}\" takes this back."]);
 
     case 'set-admin':
-        $user = sc_need_user($argv[2] ?? '');
+        $user = sc_need_changeable_user($argv[2] ?? '');
         $want = $argv[3] ?? '';
         if (!in_array($want, ['yes', 'no'], true)) {
             sc_fail(64, 'set-admin takes yes or no');
@@ -494,11 +524,12 @@ switch ($action) {
 
     case 'role-assign':
     case 'role-unassign':
-        $user = sc_need_user($argv[2] ?? '');
+        $user = sc_need_changeable_user($argv[2] ?? '');
         $role = sc_role($argv[3] ?? '');
         if ($role === null) {
             sc_fail(3, 'there is no role "' . ($argv[3] ?? '') . '". users.sh role-list shows the roles, and role-create makes one.');
         }
+        sc_refuse_kit_link_role($role);
         $rolesBefore = sc_user_roles($user->id);
         $role->load_relationship('users');
         if ($action === 'role-assign') {
@@ -519,6 +550,7 @@ switch ($action) {
         if ($role === null) {
             sc_fail(3, 'there is no role "' . ($argv[2] ?? '') . '"');
         }
+        sc_refuse_kit_link_role($role);
         [$module, $act, $level] = [$argv[3] ?? '', $argv[4] ?? '', $argv[5] ?? ''];
         if (!isset(SC_LEVELS[$level])) {
             sc_fail(64, 'the level must be one of ' . implode(', ', array_keys(SC_LEVELS)));
@@ -586,7 +618,7 @@ switch ($action) {
 
     case 'group-add':
     case 'group-remove':
-        $user = sc_need_user($argv[2] ?? '');
+        $user = sc_need_changeable_user($argv[2] ?? '');
         $group = sc_group($argv[3] ?? '');
         if ($group === null) {
             sc_fail(3, 'there is no security group "' . ($argv[3] ?? '') . '". users.sh group-list shows them, and group-create makes one.');

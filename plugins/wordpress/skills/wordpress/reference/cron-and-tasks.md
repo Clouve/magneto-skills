@@ -76,11 +76,11 @@ mysql -h "${WORDPRESS_DB_HOST}" -u "${WORDPRESS_DB_USER}" "${WORDPRESS_DB_NAME}"
   ```bash
   # Internal sibling host always works (wp-cron.php does no canonical redirect);
   # WORDPRESS_SITE_URL exists on Shape A only.
-  curl -s -o /dev/null -w '%{http_code}\n' --max-time 120 \
+  curl -s -o /dev/null -w '%{http_code}\n' --max-time 90 \
     "http://<wordpress-host>/wp-cron.php?doing_wp_cron"
   ```
 
-  Expect `200` with an empty body. This runs every due event **synchronously in this request**, so give it a generous `--max-time`; a long-running plugin job can still be cut off by PHP's `max_execution_time`. Re-check the oldest-timestamp query above afterward to confirm the backlog drained.
+  Expect `200` with an empty body. This runs every due event **synchronously in this request**, so it can take a while. `000` after 90 s means the events are still running: `wp-cron.php` goes on after its caller has gone, so wait a few minutes before you check. A long-running plugin job can still be cut off by PHP's `max_execution_time`. Re-check the oldest-timestamp query above afterward to confirm the backlog drained.
 
 - **[shell-only — probe first]** With the shell into the Shape A container (both packaged images ship the `clouve-ops` SSH account — probe per [shell-access.md](shell-access.md)), run these through [wp.sh](../scripts/wp.sh):
 

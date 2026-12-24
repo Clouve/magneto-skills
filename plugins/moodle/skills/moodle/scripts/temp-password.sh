@@ -17,13 +17,13 @@
 #                  stream_get_contents(STDIN). Only the program and the username or the id are on
 #                  a command line. A sudo log in the container that records what a command reads
 #                  (sudo's I/O log) would keep the password, so don't turn one on. It does what Moodle's own profile page does when an admin types a
-#                  new password: the account's sign-in plugin sets it, the External Database sync's
-#                  create_password preference is cleared (or Moodle's "Send new user passwords" task
-#                  replaces the password within five minutes), a new password is required at the next
-#                  sign-in, and the account's sessions end. It works for manual accounts and for the
-#                  Education Kit's accounts synced from Gibbon (auth = 'db'). An account that signs in
-#                  through an identity provider (OAuth 2, SAML, LDAP) is refused: its password is set
-#                  there.
+#                  new password: the account's sign-in plugin sets it, a create_password preference
+#                  is cleared as that page clears it, a new password is required at the next
+#                  sign-in, and the account's sessions end. It works for manual and email accounts.
+#                  An account synced from Gibbon (auth = 'db', the Education Kit) is refused: the
+#                  admin sets its password in Moodle's own form (SKILL.md, principle 12). An account
+#                  that signs in through an identity provider (OAuth 2, SAML, LDAP) is refused: its
+#                  password is set there.
 #   --remove FILE  Delete a password file once it is handed over. FILE is a bare name,
 #                  moodle-passwords/NAME, or a path. It must resolve, links followed, to a .txt file
 #                  inside ~/moodle-passwords/. Anything else is exit 64 and nothing is touched. The file
@@ -271,6 +271,9 @@ case "${result}" in
         ;;
     "unchanged guest")
         die 2 "that is Moodle's guest account, which has no password to hand over. Nothing was changed."
+        ;;
+    "unchanged synced auth=db")
+        die 2 "that account is synced from Gibbon (auth = db). The admin sets its password in Moodle's own form (Site administration > Users > Browse list of users, the person, Edit profile), and Moodle keeps a password set there at any time; without one, Moodle's \"Send new user passwords\" task emails the person a password. Don't set, ask for or show it. The gibbon skill's playbooks/add-a-user.md gives the same rule. Nothing was changed."
         ;;
     "unchanged not-local auth="*)
         auth="${result#unchanged not-local auth=}"

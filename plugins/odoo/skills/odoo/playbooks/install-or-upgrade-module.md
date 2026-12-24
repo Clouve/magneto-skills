@@ -2,11 +2,12 @@
 
 Use when the tenant asks to install a module, either one that ships with Odoo (CRM, Sales, Inventory and the rest) or a third-party one, or to upgrade an installed module.
 
-Odoo keeps serving through the whole procedure. You don't stop it, and you don't hand a restart to the tenant: their Clouve dashboard has no restart button. The one restart this playbook uses is the in-container `SIGHUP` in step 2, and only third-party code needs it.
+Odoo keeps serving through the whole procedure. You don't stop it, and you don't hand a restart to the tenant: their Clouve dashboard has no restart button. The one restart this playbook uses is the one in step 2, with `scripts/restart.sh`, and only third-party code needs it.
 
 ## Preconditions
 
 - [ ] For a third-party module: you have the module source and have read `__manifest__.py` plus every top-level Python file (security posture: third-party addons run arbitrary Python with full DB access — see [reference/module-lifecycle.md](../reference/module-lifecycle.md#third-party-addons--security-posture)). Modules that ship with Odoo live in `/usr/lib/python3/dist-packages/odoo/addons` and skip this check and step 2.
+- [ ] `bash /clouve/skills/odoo/plugin/skills/odoo/scripts/verify-health.sh` says that Odoo answers. While Odoo is stopped or being set up, a stand-in answers `/web/health` with 200, and an `odoo` command could make a new, empty database: tell the user what the script says and stop ([When a stand-in answers](../reference/stack-and-runtime.md#when-a-stand-in-answers)).
 - [ ] You can reach the Odoo container via SSH: `SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST}`.
 - [ ] You know the exact database name (`<db>`, normally `${ODOO_DB_NAME}`) and module technical name (`<mod>`).
 
@@ -43,18 +44,13 @@ tar -C /path/to/parent-folder -cf - <mod> | SSHPASS="${CLOUVE_OPS_PASSWORD:-$(cl
   "sudo tar -C /mnt/extra-addons -xf - && sudo chown -R odoo:odoo /mnt/extra-addons/<mod>"
 ```
 
-The running server reads module folders and Python code only when it starts, so restart it now, before step 3. tini, the container's PID 1, passes `SIGHUP` on to Odoo, which re-executes itself inside the same container. On Odoo images built before 2026-11-02, Odoo itself is PID 1, and the same command works:
+The running server reads module folders and Python code only when it starts, so restart it now, before step 3. Odoo re-executes itself inside the same container, and the script waits for it:
 
 ```bash
-SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
-  'grep -q odoo /proc/1/cmdline && sudo kill -HUP 1'
-for i in $(seq 1 30); do
-  sleep 2
-  curl -fsS -o /dev/null "http://${ODOO_HOST}:8069/web/health" && { echo "Odoo is back"; break; }
-done
+bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh
 ```
 
-The container keeps running, and so does your SSH access. Odoo is back within a few seconds. Never send `SIGTERM` or `SIGKILL` to Odoo or to tini: that stops the container. See [reference/stack-and-runtime.md](../reference/stack-and-runtime.md#restarting-odoo).
+The script ends with "Odoo is back", within a few seconds. The container keeps running, and so does your SSH access. If it says that nothing was restarted, stop here and tell the user what it says. Never send `SIGTERM` or `SIGKILL` to Odoo or to tini: that stops the container. See [reference/stack-and-runtime.md](../reference/stack-and-runtime.md#restarting-odoo).
 
 ### 3. Install or upgrade while Odoo runs
 
@@ -123,6 +119,6 @@ SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e s
 
 - Skip the backup step — module upgrades can run migration scripts that drop columns.
 - Stop Odoo, or wait for a maintenance window, to install a module. The install runs next to the live server.
-- Hand a restart to the tenant. Their dashboard has no restart button, and step 2's `SIGHUP` restarts Odoo from here.
+- Hand a restart to the tenant. Their dashboard has no restart button, and step 2's `restart.sh` restarts Odoo from here.
 - Install modules from untrusted sources onto a database that holds production data.
 - Run `-u all --stop-after-init` unless you fully understand all installed modules will be upgraded.
