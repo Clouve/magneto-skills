@@ -18,7 +18,7 @@ Without OPcache, every request reparses ~200 PHP files from disk. A school's hom
 | `opcache.revalidate_freq` | `0` (with validate_timestamps=1) or `60` | If timestamps are checked, don't check every request |
 | `opcache.fast_shutdown` | `1` | Faster request teardown |
 
-**`validate_timestamps = 0` means OPcache won't notice when you deploy a new codebase.** You MUST restart PHP-FPM (or send `apachectl graceful`) after a code drop, otherwise users see a mix of old and new code. The Magneto deploy flow already does this; if you're hand-deploying, remember.
+**`validate_timestamps = 0` means OPcache won't notice when you deploy a new codebase.** You MUST restart PHP-FPM (or send `sudo apachectl graceful`, only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running) after a code drop, otherwise users see a mix of old and new code. The Magneto deploy flow already does this; if you're hand-deploying, remember.
 
 ## 2. PHP-FPM pool sizing (or mod_php worker count)
 

@@ -19,7 +19,7 @@
 # The checks:
 #   channel      the clouve-ops SSH channel into the SuiteCRM container. When it fails, the checks that read
 #                inside the container are skipped, and the web and database checks still run.
-#   start-up     PID 1 is Apache, which is the last thing the image's start-up becomes. When it is not: "the
+#   start-up     Apache serves (sc_pid1 in remote/guard.sh), which is the last thing the image's start-up becomes. When it is not: "the
 #                container is waiting: a restore was cut off (run the restore again)" with a restore marker,
 #                "the container is waiting: the image found a site that it must not start as it is" when the
 #                image marks that (with what it found, from the image's note tmp/clouve-backup/needs-attention,
@@ -135,21 +135,21 @@ if [ "${have_state}" -eq 1 ]; then
     if [ -n "${note_reason}" ]; then note_text=". The image's note says${note_since}: ${note_reason%.}"; fi
     aside="$(all moved_aside | sed 's|^|tmp/|' | paste -sd ' ' -)"
     if [ "${pid1}" = apache2 ]; then
-        good start-up "finished (PID 1 is Apache)"
+        good start-up "finished (Apache is serving)"
     elif [ "${marker}" = yes ] || [ "${waiting}" = restoring ]; then
-        fail start-up "the container is waiting: a restore was cut off (run the restore again: playbooks/restore-from-backup.md). PID 1 is ${pid1:-unknown}, not Apache${since}${note_text}"
+        fail start-up "the container is waiting: a restore was cut off (run the restore again: playbooks/restore-from-backup.md). It runs ${pid1:-its start-up}, not Apache${since}${note_text}"
     elif [ "${waiting}" = attention ] && [ -n "${note_reason}" ]; then
-        fail start-up "the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. PID 1 is ${pid1:-unknown}, not Apache${since}. What it found, in the words of the image's note${note_since}: ${note_reason%.} (upgrade-state.sh has the way out)"
+        fail start-up "the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. It runs ${pid1:-its start-up}, not Apache${since}. What it found, in the words of the image's note${note_since}: ${note_reason%.} (upgrade-state.sh has the way out)"
     elif [ "${waiting}" = attention ] && [ -n "${aside}" ] && [ "${dir_state}" = absent ]; then
-        fail start-up "the container is waiting: the image set its state folder aside as untrusted (${aside}) and has made no new one. Clouve support has to check it and put it back. PID 1 is ${pid1:-unknown}, not Apache${since} (upgrade-state.sh has more)"
+        fail start-up "the container is waiting: the image set its state folder aside as untrusted (${aside}) and has made no new one. Clouve support has to check it and put it back. It runs ${pid1:-its start-up}, not Apache${since} (upgrade-state.sh has more)"
     elif [ "${waiting}" = attention ]; then
-        fail start-up "the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. PID 1 is ${pid1:-unknown}, not Apache${since}. What it found is in the container's log, which only Clouve support can read (upgrade-state.sh has the way out)"
+        fail start-up "the container is waiting: the image found a site that it must not start as it is, and a person has to repair it first. It runs ${pid1:-its start-up}, not Apache${since}. What it found is in the container's log, which only Clouve support can read (upgrade-state.sh has the way out)"
     elif [ -n "$(get install_stamp)" ] || [ "${phase}" = backup ] || [ "${phase}" = upgrade ] || [ "${phase}" = restore ] || [ "${phase}" = as-is ]; then
-        fail start-up "still running (PID 1 is ${pid1:-unknown}, not Apache${since}): the image is installing or upgrading"
+        fail start-up "still running (it runs ${pid1:-its start-up}, not Apache${since}): the image is installing or upgrading"
     elif [ "$(get image_waits)" = yes ]; then
-        fail start-up "waiting or still starting (PID 1 is ${pid1:-unknown}, not Apache${since}). This image marks it when it waits for a person, and it has marked nothing, so this is a start: it waits up to five minutes for the database (upgrade-state.sh)"
+        fail start-up "waiting or still starting (it runs ${pid1:-its start-up}, not Apache${since}). This image marks it when it waits for a person, and it has marked nothing, so this is a start: it waits up to five minutes for the database (upgrade-state.sh)"
     else
-        fail start-up "waiting or still starting (PID 1 is ${pid1:-unknown}, not Apache${since}). A start takes a few minutes; if this stays, the container is waiting, and why is in its log, which only Clouve support can read (upgrade-state.sh has the way out)"
+        fail start-up "waiting or still starting (it runs ${pid1:-its start-up}, not Apache${since}). A start takes a few minutes; if this stays, the container is waiting, and why is in its log, which only Clouve support can read (upgrade-state.sh has the way out)"
     fi
 
     wrong=''

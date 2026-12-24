@@ -39,7 +39,7 @@
 | Option | CLI flag | Default | Notes |
 |---|---|---|---|
 | `dbfilter` | `--db-filter` | `''` | Regex to select DB from request host/domain. Supports `%h` (full host) and `%d` (domain without TLD). |
-| `proxy_mode` | `--proxy-mode` | `False` | Must be `True` when Odoo sits behind a reverse proxy (rewrites `X-Forwarded-*` headers). |
+| `proxy_mode` | `--proxy-mode` | `False` | Must be `True` when Odoo sits behind a reverse proxy: Odoo then takes the address, the scheme and the visitor's address from the `X-Forwarded-*` headers. Clouve's Odoo image writes it at every start from release 5.0.4. On an older image, set it as in [harden-db-manager.md](../playbooks/harden-db-manager.md), step 4: Odoo doesn't start with a key that is in the file twice. |
 | `http_port` | `-p`/`--http-port` | `8069` | |
 
 ### Data & addons
@@ -99,10 +99,11 @@ data_dir = /var/lib/odoo
 addons_path = /usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons*
 list_db = False
 dbfilter = ^<ODOO_DB_NAME>\Z
+proxy_mode = True
 admin_passwd = <ODOO_MASTER_PASSWORD or random>
 ```
 
-`list_db` and `dbfilter` are there on images from this release on; older images write neither.
+An older image writes fewer of these lines: `proxy_mode` came with release 5.0.4, and `list_db` and `dbfilter` came earlier, with the database manager's lock. Look at the file before you count on a line.
 
 `/mnt/extra-addons` is the custom-modules volume. It is written as the pattern `/mnt/extra-addons*` so Odoo skips it quietly while no module is in it (a plain path would log "invalid addons directory" on every start and every `odoo` command) and loads it at the next start once a module is there. Odoo checks the pattern only when it starts, so after adding the first module, restart Odoo in its container (see [stack-and-runtime.md](stack-and-runtime.md#restarting-odoo)).
 

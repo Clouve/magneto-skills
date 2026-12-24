@@ -42,11 +42,9 @@
 #   2 — DB dump failed
 #   3 — dataroot tar failed
 #   4 — output artifact is empty or missing after the dump
+#   64 — an argument it doesn't take; nothing was done
 
 set -euo pipefail
-
-: "${MOODLE_DB_PASSWORD:=$(clv-secret MOODLE_DB_PASSWORD)}"
-: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 usage() {
     cat <<EOF
@@ -60,9 +58,14 @@ Output goes to \$HOME/backups/moodle-<timestamp>/.
 EOF
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    usage; exit 0
-fi
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) echo "ERROR: this script takes no arguments; nothing was done" >&2; usage >&2; exit 64 ;;
+esac
+
+: "${MOODLE_DB_PASSWORD:=$(clv-secret MOODLE_DB_PASSWORD)}"
+: "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 log() { printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 err() { printf '[%s] ERROR: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }

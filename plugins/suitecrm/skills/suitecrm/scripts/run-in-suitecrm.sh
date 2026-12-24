@@ -25,7 +25,7 @@
 #                          and whether it is running or how it ended.
 #   --check                runs nothing: exit 0 when SuiteCRM can be worked on, 75 when the image is installing
 #                          or upgrading it, a restore is under way or was cut off, or the container is still
-#                          starting or waiting (PID 1 is not Apache). stderr says which.
+#                          starting or waiting (Apache isn't serving). stderr says which.
 #   php <name>.php         runs remote/<name>.php as www-data, the web server's user, so that every file
 #                          SuiteCRM writes stays writable by the web server. --stdin passes this command's stdin
 #                          on to it (a JSON document, a CSV file, a zip, or a password on one line); without it

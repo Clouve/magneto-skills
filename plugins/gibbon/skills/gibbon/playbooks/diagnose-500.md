@@ -6,11 +6,14 @@ Use when the tenant reports "Gibbon is down" or "pages show an error." A 500 in 
 
 ```bash
 curl -sI http://gibbon/index.php
+# X-Clouve-Standin: gibbon among the headers — a stand-in answers, not Gibbon: see below, whatever the status
 # 200 — it's not actually down; the user is seeing a page-level error somewhere else
 # 500 — genuine 5xx from Apache
 # 502/503/504 — Apache/Gibbon container is not reachable (not a Gibbon issue — escalate)
 # timeout / connection refused — network layer; check the pod is running
 ```
+
+Read the headers before the status. While Gibbon is stopped for Clouve support, or while its first install runs, a stand-in answers `/index.php` with `200` and the header `X-Clouve-Standin: gibbon`, so that `200` doesn't mean Gibbon is up. With the header, this playbook doesn't apply: run `scripts/verify-health.sh` and follow [When a stand-in answers](../reference/operations-and-signals.md#when-a-stand-in-answers).
 
 Ask the user for the **exact URL** that's broken and the **exact error text** they see. "It's broken" is not specific enough; "System Admin → Manage Users shows 500" is.
 

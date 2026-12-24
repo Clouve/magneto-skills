@@ -29,7 +29,7 @@ The SSH hop is unambiguously needed for any of:
 - **Checking the Apache logs.** On this image `/var/log/apache2/error.log` and `access.log` are links to the container's own output, which even SSH can't read: see [The Apache error log](#the-apache-error-log) before you read either.
 - **Running Moodle CLI scripts.** `admin/cli/*.php` lives at `/var/www/html/admin/cli/` inside the moodle container. Use `sudo -u www-data php /var/www/html/admin/cli/<script>.php` so the script runs as the web user with the right `$CFG->dataroot` permissions. [scripts/temp-password.sh](../scripts/temp-password.sh) sends a new password through sudo's stdin this way, so don't turn on a sudo log in the container that records what a command reads (sudo's I/O log): it would keep the password.
 - **Inspecting `/var/www/html` filesystem.** Listing plugin directories, checking `<dataroot>` permissions, locating a config file.
-- **Reloading Apache.** `sudo apachectl graceful`. The containers have no systemd, so there is no `systemctl`. A `config.php` edit takes effect within a minute without a reload, since OPcache checks files every 60 seconds on this image; the reload applies it at once.
+- **Reloading Apache.** `sudo apachectl graceful`, only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running. The containers have no systemd, so there is no `systemctl`. A `config.php` edit takes effect within a minute without a reload, since OPcache checks files every 60 seconds on this image; the reload applies it at once.
 - **Inspecting MySQL internals on the DB host.** `/etc/my.cnf`, `/var/lib/mysql/`, slow query log files, disk use. The Clouve image runs MySQL 8.4.
 - **Writing to `<dataroot>` for diagnostics.** E.g. `chown -R www-data:www-data <dataroot>` after a volume remount.
 
@@ -38,7 +38,7 @@ The SSH hop is unambiguously needed for any of:
 The SSH hop is overkill (and slower) for:
 
 - **Routine SQL.** From the Magneto Agent container you can `mysql -h ${MOODLE_DB_HOST} ...` or `psql -h ${MOODLE_DB_HOST} ...` over TCP — no SSH hop needed.
-- **HTTP probes.** `curl -sI -H "Host: ${MOODLE_URL#*://}" http://${MOODLE_HOST}/login/index.php` works directly. Send the site's host: Moodle answers any other host with a 303 to its `wwwroot`, and on Kubernetes `${MOODLE_HOST}` is the internal service name.
+- **HTTP probes.** `curl -sI -H "Host: ${MOODLE_URL#*://}" http://${MOODLE_HOST}/login/index.php` works directly. Send the site's host: Moodle answers any other host with a 303 to its `wwwroot`, and on Kubernetes `${MOODLE_HOST}` is the internal service name. A 503 with the header `X-Clouve-Standin: moodle` comes from a stand-in, not Moodle: the site is stopped for Clouve support or its first install is running, and [scripts/verify-health.sh](../scripts/verify-health.sh) says which.
 - **Reading files that the script wrapper already exposes.** [scripts/php-info.sh](../scripts/php-info.sh) and [scripts/verify-health.sh](../scripts/verify-health.sh) are designed to give you the data you need without SSH.
 
 The TCP channels (mysql, curl) are faster and produce more reliable transcripts. Reach for SSH only when you need filesystem access or a process inside the target container.
@@ -92,7 +92,7 @@ SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e s
 # Check directory permissions on dataroot
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${MOODLE_HOST} 'ls -la /var/moodledata | head'
 
-# Reload Apache after a config.php change
+# Reload Apache after a config.php change (when scripts/verify-health.sh shows no stand-in)
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${MOODLE_HOST} 'sudo apachectl graceful'
 
 # On the DB host: show the MySQL version

@@ -19,7 +19,7 @@ WHERE username = '<the username>'
    OR email = '<the email>';
 ```
 
-There should be exactly one row, `deleted = 0`, `suspended = 0`. If there are two users with the same email, surface to the user — Moodle allows non-unique emails by default but the password reset flow is ambiguous. Note `auth`: `manual`, `email` and the Education Kit's synced `db` accounts get their password here; an SSO account doesn't (see below).
+There should be exactly one row, `deleted = 0`, `suspended = 0`. If there are two users with the same email, surface to the user — Moodle allows non-unique emails by default but the password reset flow is ambiguous. Note `auth`: `manual` and `email` accounts get their password here. An Education Kit `db` account (synced from Gibbon) doesn't: the admin sets its password in Moodle's own form, and the assistant never sets, asks for or shows it (SKILL.md, principle 12; the gibbon skill's `playbooks/add-a-user.md` gives the same rule). An SSO account doesn't either (see below).
 
 ### 2. Set a temporary password with scripts/temp-password.sh
 
@@ -27,7 +27,7 @@ There should be exactly one row, `deleted = 0`, `suspended = 0`. If there are tw
 /clouve/skills/moodle/plugin/skills/moodle/scripts/temp-password.sh -- '<the username>'
 ```
 
-The script makes a strong password, saves it to a private file, and only then changes Moodle. It asks Moodle for the account first, by its username, then sets the password by the account's id in the moodle container, as `www-data`, with the password on PHP's stdin. The password is never printed and never on a command line, here or in the container. It does what Moodle's own profile page does when an admin types a new password: the account's sign-in plugin sets it (Moodle records `\core\event\user_password_updated`), the External Database sync's `create_password` preference is cleared, so Moodle's "Send new user passwords" task doesn't replace it within five minutes, a new password is required at the next sign-in, and the account's sessions end. Then it checks the password against the stored hash.
+The script makes a strong password, saves it to a private file, and only then changes Moodle. It asks Moodle for the account first, by its username, then sets the password by the account's id in the moodle container, as `www-data`, with the password on PHP's stdin. The password is never printed and never on a command line, here or in the container. It does what Moodle's own profile page does when an admin types a new password: the account's sign-in plugin sets it (Moodle records `\core\event\user_password_updated`), a `create_password` preference is cleared as that page clears it, a new password is required at the next sign-in, and the account's sessions end. Then it checks the password against the stored hash.
 
 It prints one line, for example:
 

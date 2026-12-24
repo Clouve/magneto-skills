@@ -12,7 +12,8 @@
 #
 # What it checks:
 #   agent      the assistant's login shells have the four siblings' settings, no password is in that
-#              environment, and clv-secret serves the passwords by name
+#              environment, clv-secret serves the passwords by name, LimeSurvey holds no SuiteCRM admin or
+#              database password, and both apps hold the same secret for the link's client
 #   personas   the assistant's context, composed by the agent's own composer from the base template and the two
 #              personas the images carry: every host, database name and database user the personas name is
 #              filled in, no password's value is in the text, each persona names only its own app's settings,
@@ -22,19 +23,24 @@
 #   commands   every command in the four Customer Kit texts, run as written, in the order of each text:
 #              limesurvey's playbooks/customer-kit-suitecrm-link.md and reference/customer-kit.md, and suitecrm's
 #              playbooks/customer-kit-limesurvey-link.md and reference/customer-kit.md
+#   first      on the new kit, before any response and with no button pressed: crm-link.sh status shows the link's
+#              client and Check Status ready, with no SuiteCRM admin or database line; crm-link.sh map stores the
+#              first mapping and makes no API client of its own; status and map leave the token rows of the link's
+#              client as they found them (each signs out); a second question on an enum field is refused, naming
+#              the question that has it
 #   mapping    crm-link.sh map for real: a mapping to a Leads field is stored, and the next response a respondent
 #              submits over HTTP becomes a lead with that value in that field; a module the plugin does not
 #              write to is refused, and so is a field the module does not have, with the names that are there;
 #              unmap removes the mapping, and the next lead no longer has the value
-#   link       what the two skills say breaks the link, and the fix they name: temp-password.sh refuses the
-#              main admin and says why; with the admin's password changed and the account switched off, a
-#              response is recorded as failed and makes no lead, users.sh shows the account inactive, and
-#              restore-admin-password.sh brings the link back; users.sh refuses to deactivate or demote the
+#   admin      the link doesn't use SuiteCRM's main admin, as both skills say: temp-password.sh refuses the main
+#              admin and says why; with the admin's password changed and the account switched off, users.sh shows
+#              the account inactive, Check Status is still ready and a response still becomes a lead;
+#              restore-admin-password.sh lets the admin back in; users.sh refuses to deactivate or demote the
 #              main admin; sql-read.sh runs in the kit (SuiteCRM's database account sees one database)
-#   client     the plugin's API client deleted in SuiteCRM: crm-link.sh status says that SuiteCRM no longer
-#              has it, as the plugin's own status check does, the suitecrm playbook's query finds no client, a
-#              response is recorded as failed, and "Initialize OAuth2" on the plugin's settings page (pressed
-#              here over HTTP, as the admin) makes a new client and brings the link back
+#   client     the link's client (its fixed id) deleted from SuiteCRM's database: the suitecrm playbook's query
+#              finds no client, crm-link.sh status and the plugin's own Check Status say that SuiteCRM refused
+#              the client (HTTP 401), a response is recorded as failed, and a restart of SuiteCRM brings the client
+#              back with the same id: Check Status is ready again and the next response becomes a lead
 #   waiting    each image's note of a wait (needs-attention): with a restore marker in place and the container
 #              restarted, each skill's upgrade-state.sh and verify-health.sh show the image's own reason, and
 #              the app comes back when the marker goes
@@ -46,12 +52,13 @@
 #                     is not given or not on this machine.
 #   KIT_AGENT_DIR     the image/ folder of a magneto-agent checkout (default: ../magneto-agent/image next to this
 #                     repo). The test is skipped when it is not there.
-#   KIT_TEST_PREFIX   the prefix of every container, network, volume and image this makes (default ck-skills-)
-#   KIT_TEST_KEEP=1   leave the containers up at the end, for a look around
+#   KIT_TEST_PREFIX   the prefix of every container, network, volume and image this makes. The default, ck-skills-<PID>-,
+#                     is this run's own, so two runs on one machine keep apart (D503-1182)
+#   KIT_TEST_KEEP=1   leave the containers and the image at the end, for a look around
 #
 # Needs docker. Publishes no port, pushes nothing, runs on a network with no way out, and removes its containers,
-# network and volumes when it ends (the assistant stand-in's image stays, for the next run). Every password is
-# made up. A run takes about two minutes.
+# network, volumes and the assistant stand-in's image when it ends (Docker's build cache keeps the next build short).
+# Every password is made up. A run takes about two minutes.
 #
 # Usage: KIT_LIMESURVEY_IMAGE=... KIT_LIMESURVEY_DB_IMAGE=... KIT_SUITECRM_IMAGE=... KIT_SUITECRM_DB_IMAGE=... \
 #        bash tests/customer-kit-skills.test.sh   (exit 0 = all pass, or skipped)
@@ -66,7 +73,11 @@ exec < /dev/null
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "${here}/.." && pwd)"
 lib="${here}/lib/customer-kit"
-P="${KIT_TEST_PREFIX:-ck-skills-}"
+# apache_ready CONTAINER: when Apache serves, PID 1 up to 5.0.2 or tini's apache2 child from 5.0.3 (the same file as
+# magneto's tests/lib/apache-ready.sh, and the rule of the suitecrm skill's guard.sh)
+# shellcheck source=lib/apache-ready.sh
+. "${here}/lib/apache-ready.sh"
+P="${KIT_TEST_PREFIX:-ck-skills-$$-}"
 agent_dir="${KIT_AGENT_DIR:-${repo}/../magneto-agent/image}"
 
 skip() { echo "customer-kit-skills: skipped: $1"; exit 0; }
@@ -104,6 +115,7 @@ cleanup() {
         for svc in "${services[@]}"; do docker rm -f "$(c "${svc}")" > /dev/null 2>&1; done
         docker volume rm "${P}limesurvey-data" "${P}limesurvey-upload" "${P}limesurvey-db-data" "${P}suitecrm-data" "${P}suitecrm-db-data" > /dev/null 2>&1
         docker network rm "${net}" > /dev/null 2>&1
+        docker rmi "${agent_image}" > /dev/null 2>&1
     fi
     rm -rf "${work}"
 }
@@ -136,7 +148,9 @@ pw_ls_db="lsdb-$(rnd)"
 pw_ls_root="lsroot-$(rnd)"
 pw_sc_db="scdb-$(rnd)"
 pw_sc_root="scroot-$(rnd)"
-secrets=("${pw_ops}" "${pw_admin}" "${pw_other}" "${pw_ls_db}" "${pw_ls_root}" "${pw_sc_db}" "${pw_sc_root}")
+pw_link="link-$(rnd)"
+secrets=("${pw_ops}" "${pw_admin}" "${pw_other}" "${pw_ls_db}" "${pw_ls_root}" "${pw_sc_db}" "${pw_sc_root}" "${pw_link}")
+LINK_CLIENT='789aa2c1-b3d0-4e01-8c99-ddac7afa01c9'
 admin_login='kit.admin@example.test'
 SID=123456
 
@@ -156,13 +170,7 @@ PUBLIC_URL=https://limesurvey.kit.example.test
 INSTALL_DEMO_DATA=true
 ENABLE_SUITECRM_INTEGRATION=true
 SUITECRM_URL=suitecrm
-SUITECRM_ADMIN_USER=${admin_login}
-SUITECRM_ADMIN_PASSWORD=${pw_admin}
-SUITECRM_DB_HOST=suitecrm-mariadb
-SUITECRM_DB_PORT=3306
-SUITECRM_DB_NAME=suitecrm
-SUITECRM_DB_USER=suitecrm
-SUITECRM_DB_PASSWORD=${pw_sc_db}
+SUITECRM_LINK_CLIENT_SECRET=${pw_link}
 CLOUVE_OPS_PASSWORD=${pw_ops}
 ENV
 envfile limesurvey-mariadb <<ENV
@@ -182,6 +190,7 @@ SUITECRM_URL=https://suitecrm.kit.example.test
 SUITECRM_ADMIN_USER=${admin_login}
 SUITECRM_ADMIN_PASSWORD=${pw_admin}
 SUITECRM_INSTALL_DEMO_DATA=no
+CLV_CRM_LINK_SECRET=${pw_link}
 CLOUVE_OPS_PASSWORD=${pw_ops}
 ENV
 envfile suitecrm-mariadb <<ENV
@@ -232,8 +241,8 @@ wait_for() {
     done
     return 1
 }
-ls_up() { docker exec "$(c limesurvey)" sh -c '[ "$(cat /proc/1/comm)" = apache2 ] && [ ! -e /var/www/html/clouve/install-in-progress ] && curl -fsS -o /dev/null -H "Host: localhost" http://127.0.0.1:8080/'; }
-sc_up() { docker exec "$(c suitecrm)" sh -c '[ "$(cat /proc/1/comm)" = apache2 ] && curl -fsS -m 10 http://localhost/session-status 2> /dev/null | grep -q "\"installed\":true"'; }
+ls_up() { apache_ready "$(c limesurvey)" && docker exec "$(c limesurvey)" sh -c '[ ! -e /var/www/html/clouve/install-in-progress ] && curl -fsS -o /dev/null -H "Host: localhost" http://127.0.0.1:8080/'; }
+sc_up() { apache_ready "$(c suitecrm)" && docker exec "$(c suitecrm)" sh -c 'curl -fsS -m 10 http://localhost/session-status 2> /dev/null | grep -q "\"installed\":true"'; }
 ssh_up() { docker exec "$(c agent)" bash -c "(exec 3<>/dev/tcp/$1/22) 2> /dev/null"; }
 show_logs() { local svc; for svc in "$@"; do echo "--- the last lines of ${svc}:"; docker logs --tail 25 "$(c "${svc}")" 2>&1 | cut -c1-240; done; }
 
@@ -316,8 +325,8 @@ becomes_lead() {
     is "$1: SuiteCRM has one lead of it" "1" "$(leads_of "$2")"
 }
 
-# admin_web check-status|initialize-oauth2: a LimeSurvey admin presses one of the two buttons on the plugin's
-# settings page, over HTTP. The admin's password goes in on stdin.
+# admin_web check-status: a LimeSurvey admin presses Check Status on the plugin's settings page, over HTTP. The
+# admin's password goes in on stdin.
 admin_web() { printf '%s\n' "${pw_admin}" | docker exec -i "$(c limesurvey)" bash /tmp/ck-admin-web.sh Kit_Admin "$1" 2>&1; }
 
 # --- 1. the kit ------------------------------------------------------------------------------------------------------
@@ -411,8 +420,12 @@ run 'clv-secret --list | sort | paste -sd " " -'
 for name in CLOUVE_OPS_PASSWORD LIMESURVEY_DB_PASSWORD LIMESURVEY_ADMIN_PASSWORD SUITECRM_DB_PASSWORD SUITECRM_ADMIN_PASSWORD; do
     has "clv-secret has ${name}" "${name}"
 done
-run '[ "$(clv-secret SUITECRM_DB_PASSWORD)" = "$(clv-secret LIMESURVEY_SUITECRM_DB_PASSWORD)" ] && [ "$(clv-secret SUITECRM_ADMIN_PASSWORD)" = "$(clv-secret LIMESURVEY_SUITECRM_ADMIN_PASSWORD)" ] && echo same'
-is "LimeSurvey holds the same SuiteCRM admin and database passwords as SuiteCRM (the test compares them and prints neither)" "same" "${out}"
+# From 5.0.3 LimeSurvey's plugin signs in with the link's own client, so the kit gives LimeSurvey no SuiteCRM
+# password: only the client's secret, the same one SuiteCRM's start writes into the client.
+run 'for n in LIMESURVEY_SUITECRM_ADMIN_PASSWORD LIMESURVEY_SUITECRM_DB_PASSWORD; do clv-secret --has "$n" && echo "$n"; done; echo end'
+is "LimeSurvey holds no SuiteCRM admin or database password" "end" "${out}"
+run 'a="$(clv-secret LIMESURVEY_SUITECRM_LINK_CLIENT_SECRET)" && [ -n "$a" ] && [ "$a" = "$(clv-secret SUITECRM_CLV_CRM_LINK_SECRET)" ] && echo same'
+is "LimeSurvey and SuiteCRM hold the same secret for the link's client (the test compares them and prints neither)" "same" "${out}"
 
 # --- 3. the two personas in one context ------------------------------------------------------------------------------
 section "3. Both personas in the assistant's context"
@@ -456,14 +469,17 @@ foreign_sc="$(grep -oE '\$\{[A-Z][A-Z0-9_]*' "${work}/suitecrm.tpl" | tr -d '${'
 is "the LimeSurvey persona names only LimeSurvey's settings and the ops password" "" "${foreign_ls}"
 is "the SuiteCRM persona names only SuiteCRM's settings and the ops password" "" "${foreign_sc}"
 # What they say about the kit: each names the other app and its skill, LimeSurvey's says that its skill covers
-# LimeSurvey's side of the link, and SuiteCRM's that the main admin, its password and the plugin's API client
-# are not the assistant's to change. Neither tells the assistant to change them.
+# LimeSurvey's side of the link, and SuiteCRM's that LimeSurvey signs in as the link's own user, through the link's
+# own client, that none of the link's pieces are the assistant's to change, and that the main admin's password is
+# no longer part of the link. Neither tells the assistant to change them.
 kit_ls="$(tr '\n' ' ' < "${work}/limesurvey.tpl" | tr -s ' ')"
 kit_sc="$(tr '\n' ' ' < "${work}/suitecrm.tpl" | tr -s ' ')"
 if [[ "${kit_ls}" == *"In the Customer Kit, a SuiteCRM container and its database run in the same pod, with a skill and a section of their own"* ]]; then ok "the LimeSurvey persona says that SuiteCRM has a skill and a section of its own in the kit"; else bad "the LimeSurvey persona says that SuiteCRM has a skill and a section of its own in the kit"; fi
 if [[ "${kit_ls}" == *"The LimeSurvey skill covers this side of that link"* ]]; then ok "and that its own skill covers LimeSurvey's side of the link"; else bad "and that its own skill covers LimeSurvey's side of the link"; fi
 if [[ "${kit_sc}" == *"In the Customer Kit, a LimeSurvey container and its database run in the same deployment, with their own skill"* ]]; then ok "the SuiteCRM persona says that LimeSurvey has its own skill in the kit"; else bad "the SuiteCRM persona says that LimeSurvey has its own skill in the kit"; fi
-if [[ "${kit_sc}" == *'so that account, its password and the OAuth2 client named "LimeSurvey Integration" are not yours to change'* ]]; then ok "and that the main admin, its password and the plugin's API client are not the assistant's to change"; else bad "and that the main admin, its password and the plugin's API client are not the assistant's to change"; fi
+if [[ "${kit_sc}" == *'It signs in as the user "LimeSurvey link" (limesurvey-link), through the OAuth2 client "LimeSurvey Integration (Clouve)", and may only create leads and cases.'* ]]; then ok "and that LimeSurvey signs in as the link's own user, through the link's own client"; else bad "and that LimeSurvey signs in as the link's own user, through the link's own client"; fi
+if [[ "${kit_sc}" == *'so none of them are yours to change.'* ]]; then ok "and that the link's user, role, client and hooks are not the assistant's to change"; else bad "and that the link's user, role, client and hooks are not the assistant's to change"; fi
+if [[ "${kit_sc}" == *"The main admin's password is no longer part of the link."* ]]; then ok "and that the main admin's password is no longer part of the link"; else bad "and that the main admin's password is no longer part of the link"; fi
 if ! grep -qiE '(change|reset|set) (the )?(suitecrm|crm) admin.s password' "${work}/limesurvey.tpl"; then ok "the LimeSurvey persona does not tell the assistant to change SuiteCRM's admin password"; else bad "the LimeSurvey persona does not tell the assistant to change SuiteCRM's admin password"; fi
 
 # --- 4. health -------------------------------------------------------------------------------------------------------
@@ -483,10 +499,10 @@ run "${S_LS}/upgrade-state.sh"
 code "limesurvey upgrade-state.sh: nothing is under way" 0
 run "${S_SC}/upgrade-state.sh"
 code "suitecrm upgrade-state.sh runs" 0
-has "and says that the start-up has finished" "Start-up: finished (PID 1 is Apache)."
+has "and says that the start-up has finished" "Start-up: finished (Apache is serving)."
 
 # --- 5. a first response, then every command of the four texts -----------------------------------------------------
-section "5. A first response, through the limesurvey skill's own activation"
+section "5. A first mapping and a first response, through the limesurvey skill, with no button pressed"
 run "${S_LS}/crm-link.sh mappings --survey ${SID}"
 code "crm-link.sh mappings lists the demo survey's questions" 0
 mappings="${out}"
@@ -495,6 +511,33 @@ qid_phone="$(qid_of phone)"
 if [[ "${qid_first}" =~ ^[0-9]+$ ]] && [[ "${qid_phone}" =~ ^[0-9]+$ ]]; then ok "with the ids of its questions (firstName ${qid_first}, phone ${qid_phone})"; else bad "with the ids of its questions" "${mappings}"; fi
 has "firstName fills Leads: first_name" $'firstName\tLeads: first_name'
 has "phone fills Leads: phone_work" $'phone\tLeads: phone_work'
+# The plugin signs in with the link's own client, which SuiteCRM's start made, and signs out when its request ends.
+# Nobody presses a button here, and the plugin makes no client of its own.
+link_tokens() { csql "SELECT IFNULL(GROUP_CONCAT(id ORDER BY id), 'none') FROM oauth2tokens WHERE client = '${LINK_CLIENT}'"; }
+tokens_before="$(link_tokens)"
+run "${S_LS}/crm-link.sh status"
+code "crm-link.sh status on the new kit" 0
+has "shows the link's client, the Customer Kit's, with its secret stored" "The link's client: ${LINK_CLIENT} (the Customer Kit's), secret stored"
+has "and the plugin's Check Status, ready" "Check Status: the link to SuiteCRM works."
+has "with the sign-in row ok" "Sign-in with the link's client (ok)"
+hasnt "no SuiteCRM admin line" "SuiteCRM admin"
+hasnt "no SuiteCRM database line" "SuiteCRM database"
+hasnt "and no Initialize OAuth2" "Initialize OAuth2"
+leaked=0
+for s in "${secrets[@]}"; do [[ "${out}" == *"${s}"* ]] && leaked=$((leaked + 1)); done
+is "and no password or secret" "0" "${leaked}"
+is "status signed out: the token rows of the link's client are as they were" "${tokens_before}" "$(link_tokens)"
+run "${S_LS}/crm-link.sh map --question ${qid_phone} --field Leads:phone_work"
+code "crm-link.sh map stores the first mapping on the new kit" 0
+hasnt "and says nothing about setting up a sign-in" "OAuth2"
+is "map makes no API client of its own" "0" "$(csql "SELECT COUNT(*) FROM oauth2clients WHERE name = 'LimeSurvey Integration'")"
+is "map signed out: the token rows of the link's client are as they were" "${tokens_before}" "$(link_tokens)"
+# Cases: type is an enum in SuiteCRM: a field that takes one answer. issueCategory fills it.
+run "${S_LS}/crm-link.sh map --question $(qid_of companySize) --field Cases:type"
+code "a second question on an enum field is refused" 1
+has "naming the question that has it" "Cases: type already gets the answer of issueCategory (question $(qid_of issueCategory)). It is not a text field, so it takes one answer"
+run "${S_LS}/crm-link.sh mappings --survey ${SID}"
+has "and companySize stays unmapped" $'companySize\t(not mapped)'
 # One page for the whole survey, so that one request completes it (the admin's choice in the survey's settings)
 lsql "UPDATE lime_surveys SET format = 'A' WHERE sid = ${SID}" > /dev/null
 run "${S_LS}/survey-activate.sh ${SID}"
@@ -520,17 +563,20 @@ run_doc "${repo}/plugins/suitecrm/skills/suitecrm/reference/customer-kit.md"
 # What some of them printed
 run "${S_LS}/crm-link.sh status"
 has "crm-link.sh status: the plugin is on" "SuiteCRM plugin: on"
-has "it connects to the kit's SuiteCRM as the main admin, and shows no password" "SuiteCRM admin: ${admin_login}, password stored"
+has "it signs in with the link's own client, and shows no secret" "The link's client: ${LINK_CLIENT} (the Customer Kit's), secret stored"
+hasnt "and names no SuiteCRM admin" "${admin_login}"
 has "the demo survey's link is on and the survey is active" "${SID}: link on, survey active"
 has "one answer set was sent" "1 worked, 0 failed"
-run "${S_SC}/sql-read.sh --table 'SELECT id, name, deleted, allowed_grant_type FROM oauth2clients WHERE name = \"LimeSurvey Integration\"'"
-has "suitecrm sql-read.sh shows the plugin's API client, with the password grant" "| LimeSurvey Integration |       0 | password"
+run "${S_SC}/sql-read.sh --table 'SELECT c.name, c.allowed_grant_type, u.user_name AS link_user FROM oauth2clients c LEFT JOIN users u ON u.id = c.assigned_user_id AND u.deleted = 0 WHERE c.deleted = 0 AND c.id = \"789aa2c1-b3d0-4e01-8c99-ddac7afa01c9\"'"
+has "suitecrm sql-read.sh shows the link's client, with the client credentials grant and the link's user" "| LimeSurvey Integration (Clouve) | client_credentials | limesurvey-link |"
+run "${S_SC}/sql-read.sh --table 'SELECT id, user_name, last_name, status, is_admin, portal_only FROM users WHERE deleted = 0 AND user_name = \"limesurvey-link\"'"
+has "and the link's user, active" "| limesurvey-link | LimeSurvey link | Active |"
 run "${S_SC}/users.sh show \"\${SUITECRM_ADMIN_USER}\""
 has "users.sh show: the main admin is active" '"status": "Active"'
 has "and an admin" '"is_admin": true'
 m2="b$(rnd | cut -c1-6)"
-is "after restore-admin-password.sh --yes-reset (run twice above, with nothing wrong), a response is completed" "submitted" "$(sales_inquiry "${m2}")"
-becomes_lead "the response after the password was put back" "${m2}"
+is "after every command of the four texts, a response is completed" "submitted" "$(sales_inquiry "${m2}")"
+becomes_lead "the response after the four texts' commands" "${m2}"
 
 # --- 7. crm-link.sh map, for real ------------------------------------------------------------------------------------
 section "7. crm-link.sh map: a mapping to a Leads field, a response, a lead with that value"
@@ -567,11 +613,12 @@ is "its lead has no phone number: the answer no longer reaches the CRM" "NULL NU
 run "${S_LS}/crm-link.sh map --question ${qid_phone} --field Leads:phone_work"
 code "the demo mapping of phone is put back" 0
 
-# --- 8. what breaks the link, and the fix ----------------------------------------------------------------------------
-section "8. The main admin's password: what the skills say breaks the link, and their fix"
+# --- 8. the main admin, whom the link doesn't use ----------------------------------------------------------------------
+section "8. The main admin's password and account: the link doesn't use them, as both skills say"
 run "${S_SC}/temp-password.sh \"\${SUITECRM_ADMIN_USER}\""
 code "suitecrm temp-password.sh refuses the main admin" 2
-has "and says that LimeSurvey signs in with that password in the Customer Kit" "in the Customer Kit LimeSurvey signs in to SuiteCRM with it"
+has "and says that its password is the dashboard's" "Its password is the one on the Clouve dashboard"
+hasnt "and no longer says that LimeSurvey signs in with it" "LimeSurvey"
 has "and names the script that gets the admin back in" "restore-admin-password.sh"
 run "${S_SC}/users.sh deactivate \"\${SUITECRM_ADMIN_USER}\""
 code "users.sh refuses to deactivate the main admin" 2
@@ -586,12 +633,10 @@ printf '%s\n' "${pw_other}" | docker exec -i -u www-data "$(c suitecrm)" php /tm
 run "${S_SC}/users.sh show \"\${SUITECRM_ADMIN_USER}\""
 has "users.sh show, step 2 of the suitecrm playbook, shows the account inactive" '"status": "Inactive"'
 m6="f$(rnd | cut -c1-6)"
-is "a respondent still completes the survey: the answers stay in LimeSurvey" "submitted" "$(sales_inquiry "${m6}")"
-wait_sync "${m6}" || :
-is "the plugin's log has that response as failed, as the limesurvey skill says" "Leads:failed" "$(sync_of "${m6}")"
-is "and SuiteCRM has no lead of it, as the suitecrm skill says" "0" "$(leads_of "${m6}")"
-run "${S_LS}/crm-link.sh status | tail -n 1"
-has "crm-link.sh status counts the failed answer set" "1 failed"
+run "${S_LS}/crm-link.sh status"
+has "crm-link.sh status says that the link still works" "Check Status: the link to SuiteCRM works."
+is "a respondent completes a response meanwhile" "submitted" "$(sales_inquiry "${m6}")"
+becomes_lead "the response with the main admin locked out" "${m6}"
 run "${S_SC}/restore-admin-password.sh"
 code "restore-admin-password.sh without the yes changes nothing" 64
 run "${S_SC}/restore-admin-password.sh --yes-reset"
@@ -601,46 +646,46 @@ has "and that the account was made active again" '"reactivated": true'
 leaked=0
 for s in "${secrets[@]}"; do [[ "${out}" == *"${s}"* ]] && leaked=$((leaked + 1)); done
 is "and prints no password" "0" "${leaked}"
-m7="g$(rnd | cut -c1-6)"
-is "a respondent completes the next response" "submitted" "$(sales_inquiry "${m7}")"
-becomes_lead "the response after the fix: the link is back" "${m7}"
-is "the response that failed meanwhile was not sent again, as both skills say" "0" "$(leads_of "${m6}")"
 
-# --- 9. the plugin's API client ---------------------------------------------------------------------------------------
-section "9. The plugin's API client deleted in SuiteCRM, and \"Initialize OAuth2\""
-client_query="${S_SC}/sql-read.sh --table 'SELECT id, name, allowed_grant_type, is_confidential, date_entered, date_modified FROM oauth2clients WHERE deleted = 0 AND name = \"LimeSurvey Integration\"'"
+# --- 9. the link's client -----------------------------------------------------------------------------------------------
+section "9. The link's client deleted in SuiteCRM, and a restart of SuiteCRM"
+client_query="${S_SC}/sql-read.sh --table 'SELECT c.name, c.allowed_grant_type, u.user_name AS link_user FROM oauth2clients c LEFT JOIN users u ON u.id = c.assigned_user_id AND u.deleted = 0 WHERE c.deleted = 0 AND c.id = \"${LINK_CLIENT}\"'"
 run "${client_query}"
-has "(the client is there before)" "LimeSurvey Integration"
-client_before="$(csql "SELECT id FROM oauth2clients WHERE deleted = 0 AND name = 'LimeSurvey Integration'")"
-# An admin deletes the client in SuiteCRM (Admin, OAuth2 Clients and Tokens): the row is marked deleted
-csql "UPDATE oauth2clients SET deleted = 1 WHERE name = 'LimeSurvey Integration'" > /dev/null
+has "(the link's client is there before)" "LimeSurvey Integration (Clouve)"
+# Someone deletes the client's row in SuiteCRM's database.
+csql "DELETE FROM oauth2clients WHERE id = '${LINK_CLIENT}'" > /dev/null
 run "${client_query}"
 code "the suitecrm playbook's query for the client still runs" 0
 hasnt "and finds no client" "LimeSurvey Integration"
 run "${S_LS}/crm-link.sh status"
 code "crm-link.sh status runs" 0
-has "it says that SuiteCRM no longer has the client the plugin holds" "SuiteCRM no longer has it"
-has "and names the fix" "Initialize OAuth2"
-hasnt "and does not call the sign-in set up" "(OAuth2 client): set up"
+has "its sign-in row says that SuiteCRM doesn't have the client (HTTP 500)" "Sign-in with the link's client (error): SuiteCRM doesn't have the link's client (HTTP 500)"
+has "and the overall answer is that a check failed" "Check Status: a check failed."
+hasnt "and it names no Initialize OAuth2" "Initialize OAuth2"
 out="$(admin_web check-status)"
-has "the plugin's own status check on its settings page says the same" "SuiteCRM no longer has the OAuth2 client that LimeSurvey holds"
+has "the plugin's own Check Status on its settings page says the same" "SuiteCRM doesn't have the link's client (HTTP 500)"
 has "and its overall state is an error" '"overall":"error"'
 m9="i$(rnd | cut -c1-6)"
 is "a respondent completes a response meanwhile" "submitted" "$(sales_inquiry "${m9}")"
 wait_sync "${m9}" || :
 is "the plugin's log has it as failed" "Leads:failed" "$(sync_of "${m9}")"
 is "and SuiteCRM has no lead of it" "0" "$(leads_of "${m9}")"
-out="$(admin_web initialize-oauth2)"
-has "the admin presses \"Initialize OAuth2\" on the plugin's settings page, and the plugin makes a new client" '"success":true'
-client_after="$(csql "SELECT id FROM oauth2clients WHERE deleted = 0 AND name = 'LimeSurvey Integration'")"
-if [ -n "${client_after}" ] && [ "${client_after}" != "${client_before}" ]; then ok "SuiteCRM has a new client"; else bad "SuiteCRM has a new client" "before: ${client_before}, after: ${client_after}"; fi
+run "${S_LS}/crm-link.sh status | tail -n 1"
+has "crm-link.sh status counts the failed answer set" "1 failed"
+# The fix both skills name: a restart of SuiteCRM. Its start makes the client again, with the same id and the
+# deployment's secret.
+docker restart "$(c suitecrm)" > /dev/null
+wait_for 240 sc_up || bad "SuiteCRM answers again after its restart" "$(show_logs suitecrm)"
+wait_for 120 ssh_up suitecrm || bad "suitecrm's sshd is up again"
+is "SuiteCRM's start brought the client back, with the same id" "1" "$(csql "SELECT COUNT(*) FROM oauth2clients WHERE deleted = 0 AND id = '${LINK_CLIENT}'")"
 run "${S_LS}/crm-link.sh status"
-has "crm-link.sh status says that the sign-in is set up again" "(OAuth2 client): set up"
+has "crm-link.sh status says that the link works again" "Check Status: the link to SuiteCRM works."
 run "${client_query}"
-has "the suitecrm playbook's query finds the client again" "LimeSurvey Integration"
+has "the suitecrm playbook's query finds the client again" "LimeSurvey Integration (Clouve)"
 m10="j$(rnd | cut -c1-6)"
 is "a respondent completes the next response" "submitted" "$(sales_inquiry "${m10}")"
-becomes_lead "the response after \"Initialize OAuth2\": the link is back" "${m10}"
+becomes_lead "the response after the restart: the link is back" "${m10}"
+is "the response that failed meanwhile was not sent again, as both skills say" "0" "$(leads_of "${m9}")"
 
 # --- 10. the image's note of a wait ----------------------------------------------------------------------------------
 section "10. A container that waits: each image's own reason reaches the assistant"
@@ -655,8 +700,8 @@ wait_for 120 ssh_up limesurvey || bad "limesurvey's sshd is up again"
 wait_for 90 docker exec "$(c suitecrm)" test -e /var/www/html/tmp/clouve-backup/needs-attention || bad "the SuiteCRM image left its note of the wait (tmp/clouve-backup/needs-attention)" "$(docker logs --tail 8 "$(c suitecrm)" 2>&1)"
 wait_for 90 docker exec "$(c limesurvey)" test -e /var/www/html/clouve/needs-attention || bad "the LimeSurvey image left its note of the wait (clouve/needs-attention)" "$(docker logs --tail 8 "$(c limesurvey)" 2>&1)"
 note_keys() { docker exec "$1" sh -c "sed 's/=.*//' '$2' | paste -sd ' ' -; stat -c '%U %a' '$2'" 2>&1 | paste -sd ' ' -; }
-is "the SuiteCRM image's note has the five keys, and is root's with mode 600" "reason since from to kind root 600" "$(note_keys "$(c suitecrm)" /var/www/html/tmp/clouve-backup/needs-attention)"
-is "and so has the LimeSurvey image's" "reason since from to kind root 600" "$(note_keys "$(c limesurvey)" /var/www/html/clouve/needs-attention)"
+is "the SuiteCRM image's note has the six keys, and is root's with mode 600" "reason since from to kind last_good root 600" "$(note_keys "$(c suitecrm)" /var/www/html/tmp/clouve-backup/needs-attention)"
+is "and so has the LimeSurvey image's" "reason since from to kind last_good root 600" "$(note_keys "$(c limesurvey)" /var/www/html/clouve/needs-attention)"
 run "${S_SC}/upgrade-state.sh"
 code "suitecrm upgrade-state.sh runs while the container waits" 0
 has "it says that a restore was cut off" "the container is waiting: a restore was cut off (run the restore again)"
@@ -684,7 +729,7 @@ if ! docker exec "$(c suitecrm)" test -e /var/www/html/tmp/clouve-backup/needs-a
 run "${S_LS}/upgrade-state.sh"
 code "limesurvey upgrade-state.sh: nothing is under way again" 0
 run "${S_SC}/upgrade-state.sh"
-has "suitecrm upgrade-state.sh: the start-up has finished again" "Start-up: finished (PID 1 is Apache)."
+has "suitecrm upgrade-state.sh: the start-up has finished again" "Start-up: finished (Apache is serving)."
 run "${S_LS}/crm-link.sh status"
 has "after the restart the plugin is on, as the image leaves it" "SuiteCRM plugin: on"
 m8="h$(rnd | cut -c1-6)"

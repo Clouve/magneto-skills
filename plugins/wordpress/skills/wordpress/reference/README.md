@@ -12,7 +12,7 @@ Two questions decide everything in these docs: *which shape are you on* and *whi
 | [stack-and-runtime.md](stack-and-runtime.md) | The two shapes side by side: images, PHP limits, wp-cli availability, DB engines (pinned MariaDB 12.3 vs. MySQL 8), volumes, filesystem layout |
 | [architecture.md](architecture.md) | Request lifecycle, `wp-config.php` generation from `WORDPRESS_*` env, the Clouve installer entrypoint's boot sequence step by step |
 | [configuration.md](configuration.md) | Operationally-relevant `wp-config.php` constants (`WP_DEBUG*`, `DISALLOW_FILE_EDIT`, `WP_HOME`/`WP_SITEURL`, table prefix, salts) and which are env-driven on the packaged shape |
-| [install-and-bootstrap.md](install-and-bootstrap.md) | Auto-install vs. the browser installer, the hardcoded `wp_options` install probe, verifying install state from the DB |
+| [install-and-bootstrap.md](install-and-bootstrap.md) | Auto-install vs. the browser installer, the install gate's options-table test and root's install record, verifying install state from the DB |
 | [upgrade.md](upgrade.md) | Core version vs. `db_version` invariant, image-driven core updates on the packaged shape, `wp core update-db`, plugin/theme update mechanics |
 | [backup-restore.md](backup-restore.md) | What a complete backup is on each channel (DB dump *and* `wp-content/`), restore order, verification canaries |
 | [data-model.md](data-model.md) | Never-touch tables, safe-to-touch scalar options, serialized-PHP hazards, how `wp_options`/`wp_users`/`wp_posts` actually work |

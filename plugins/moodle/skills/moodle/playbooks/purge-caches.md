@@ -60,7 +60,7 @@ If the purge was for a specific complaint:
 
 - **Browser cache** — the user must hard-reload.
 - **CDN cache** — if there's a CDN in front, its cache survives the Moodle purge until its own TTL expires (or you invalidate from the CDN side).
-- **OPcache** — PHP's own bytecode cache. After a code drop (not a config change), you also need to restart Apache or send `apachectl graceful`. The Moodle `purge_caches.php` does NOT trigger an OPcache reset.
+- **OPcache** — PHP's own bytecode cache. After a code drop (not a config change), you also need to reload Apache with `sudo apachectl graceful` (only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running). The Moodle `purge_caches.php` does NOT trigger an OPcache reset.
 - **Redis session keys** — sessions are not "stale caches"; they're authoritative. Purging cache does not log users out.
 
 ## What can go wrong
@@ -69,7 +69,7 @@ If the purge was for a specific complaint:
 |---|---|---|
 | `purge_caches.php` errors with "Cannot purge cache_redis" | Redis is down | Fix Redis connectivity first; the purge will then work |
 | Purge "succeeds" but user still sees stale theme | Browser cached the old CSS | Tell user to hard-reload |
-| Purge "succeeds" but plugin settings page still 404s | OPcache holding stale class map | `apachectl graceful` |
+| Purge "succeeds" but plugin settings page still 404s | OPcache holding stale class map | `sudo apachectl graceful`, when no stand-in answers |
 | Purge takes a very long time | The "filter" cache or "filter_active" cache rebuild is heavy on big sites | Purge specific caches instead of all-at-once |
 
 ## When purging doesn't help

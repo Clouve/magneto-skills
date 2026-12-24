@@ -40,7 +40,7 @@ Values in commands, such as a login, a country code or a key name, go in single 
    - A missing Calendar, Contacts or Team folders: [install-or-update-app](install-or-update-app.md).
    - Three of them keep things closed. AppAPI stays off, because Clouve can't run external apps ([apps.md](../reference/apps.md#what-does-not-run-here)). The web pages and the APIs can't add external storage of the type Local, a folder of the server itself ([config.sample.php:2599-2607](https://github.com/nextcloud/server/blob/v35.0.2/config/config.sample.php#L2599-L2607)). And the shares of disabled accounts stay hidden. When the admin wants one of them back as the image set it, use the image's own command, below.
 
-   The image's commands for those three, run only with the admin's yes ([lib.sh:653-655](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh#L653-L655)):
+   The image's commands for those three, run only with the admin's yes ([lib.sh, `nc_first_install_steps`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)):
 
    ```bash
    /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh app:disable app_api

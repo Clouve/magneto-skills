@@ -23,7 +23,7 @@
 #   users      users.sh, temp-password.sh, restore-admin-password.sh: accounts, roles, groups, the private
 #              file, real sign-ins with a temporary password under each password rule, the yes flags, what a
 #              change replaced, an owner-only role proven with SuiteCRM's own access checks, the main admin's
-#              protection and the way back for a locked-out admin
+#              protection, the Customer Kit link's user and role refused, and the way back for a locked-out admin
 #   email      email.sh: the system account without its password, the auth_type trap, a test message to a
 #              local SMTP sink, and users.sh invite through it
 #   import     import-csv.sh: the plan (mapping, rows, duplicates, accounts it would create, owners, formula
@@ -82,6 +82,10 @@ section() { printf '\n%s\n' "$1"; }
 # The check for pipes into a grep that stops early (D501-415, D501-431): tests/lib/early-grep.sh says why.
 # shellcheck source=lib/early-grep.sh
 . "${here}/lib/early-grep.sh"
+# apache_ready CONTAINER: when Apache serves, PID 1 up to 5.0.2 or tini's apache2 child from 5.0.3 (the same file as
+# magneto's tests/lib/apache-ready.sh, and the rule of the suitecrm skill's guard.sh)
+# shellcheck source=lib/apache-ready.sh
+. "${here}/lib/apache-ready.sh"
 early_grep_check ok bad "${here}/suitecrm-scripts.test.sh" "${here}/lib/suitecrm-stack/stack.sh" || bad "tests/lib/early-grep.sh is there and runs"
 wants() {
     [ -z "${SC_TEST_ONLY:-}" ] && return 0
@@ -153,6 +157,27 @@ run_in() {
 # is_rc N LABEL
 is_rc() {
     if [ "${rc}" -eq "$1" ]; then ok "$2"; else bad "$2 (exit ${rc}, wanted $1)" "${out}"$'\n'"${err}"; fi
+}
+# timed CMD: run CMD and set took to the seconds it took. No skill command may wait past about 100 s: the AI
+# Assistant's Bash tool stops a command at 2 minutes (D503-918).
+timed() {
+    local started=${SECONDS}
+    run "$1"
+    took=$((SECONDS - started))
+}
+# again_cmd: the wait-pass command a "Still waiting" line in out gives, or nothing
+again_cmd() { sed -n "s/.*To keep waiting, run \(scheduler\.sh wait-pass '[^']*'\) (it waits up to 75 seconds more).*/\1/p" <<< "${out}" | head -n 1; }
+# pass_after_release LABEL: after a release that let a scheduler go, its first pass: when out says "Still waiting",
+# run the command it gives, as the AI Assistant does, up to three times, each under 100 s. LABEL names the case.
+pass_after_release() {
+    local n=0 cmd
+    while [[ ${out} == *"Still waiting for the scheduler's first pass"* ]] && [ "${n}" -lt 3 ]; do
+        cmd="$(again_cmd)"
+        [ -n "${cmd}" ] || break
+        n=$((n + 1))
+        timed "$S/${cmd}"
+        if [ "${took}" -lt 100 ]; then ok "$1: the wait-pass its last line gives ends within 100 s (${took} s)"; else bad "$1: the wait-pass its last line gives ends within 100 s" "${took} s"; fi
+    done
 }
 # has STREAM TEXT LABEL: STREAM is out or err
 has() {
@@ -372,7 +397,7 @@ if wants runner; then
 
     # A container whose PID 1 is not Apache: the image's start-up is still running, or it waits
     busy_box="${SC_STACK_PREFIX}-busy-${main_id}"
-    docker run -d --name "${busy_box}" --network "${SC_NET}" --memory 512m --entrypoint bash "$(sc_stack_app_image)" \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${busy_box}" --network "${SC_NET}" --memory 512m --entrypoint bash "$(sc_stack_app_image)" \
         -c 'ssh-keygen -A >/dev/null; mkdir -p /run/sshd; /usr/sbin/sshd; exec sleep infinity' > /dev/null
     docker exec -i "${busy_box}" bash -c 'IFS= read -r p; printf "clouve-ops:%s\n" "$p" | chpasswd' <<< "${SC_PW_OPS}"
     sleep 2
@@ -411,6 +436,45 @@ if wants runner; then
     has err "under way or was cut off" "and the refusal says so"
     run "SUITECRM_HOST=${busy_box} $S/run-in-suitecrm.sh restore.sh --backup 20200101-000000 --yes-replace-current-data"
     is_rc 3 "and restore.sh runs although PID 1 is not Apache (it then finds no such backup)"
+    docker rm -f "${busy_box}" > /dev/null 2>&1
+    busy_box=''
+
+    # From 5.0.3 tini is PID 1 and runs the image's start-up, which becomes Apache: Apache serves as tini's child, and
+    # 5.0.2's images, where Apache is PID 1, run on as they are. The skill counts Apache as serving in both, and while
+    # tini's child is still the start-up it names the start-up, never tini. A stand-in: bash under the name tini as
+    # PID 1, a start-up script that starts the sshd and waits on a pipe, then a copy of sleep under the name apache2.
+    busy_box="${SC_STACK_PREFIX}-tini-${main_id}"
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${busy_box}" --network "${SC_NET}" --memory 512m --entrypoint bash "$(sc_stack_app_image)" -c '
+        cp /bin/bash /usr/local/bin/tini && cp /bin/sleep /usr/local/bin/apache2 || exit 1
+        printf "%s\n" "#!/bin/bash" "mkfifo /tmp/go" "ssh-keygen -A > /dev/null; mkdir -p /run/sshd; /usr/sbin/sshd" \
+            "read -r _ < /tmp/go" "exec /usr/local/bin/apache2 infinity" > /usr/local/bin/start-up
+        chmod 755 /usr/local/bin/start-up
+        exec /usr/local/bin/tini -c "/usr/local/bin/start-up & wait"' > /dev/null
+    docker exec -i "${busy_box}" bash -c 'IFS= read -r p; printf "clouve-ops:%s\n" "$p" | chpasswd' <<< "${SC_PW_OPS}"
+    deadline=$((SECONDS + 60))
+    while run "SUITECRM_HOST=${busy_box} $S/run-in-suitecrm.sh --allow-busy --check"; [ "${rc}" -ne 0 ] && [ "${SECONDS}" -lt "${deadline}" ]; do sleep 0.5; done
+    is_rc 0 "a container with tini as PID 1 answers over SSH"
+    run "SUITECRM_HOST=${busy_box} $S/run-in-suitecrm.sh --check"
+    is_rc 75 "with tini as PID 1 and the start-up its child, the container counts as still starting"
+    has err "still starting, or waiting" "and the refusal says so"
+    has err "start-up" "and names the start-up"
+    hasnt err "tini" "and never names tini"
+    run "SUITECRM_HOST=${busy_box} $S/upgrade-state.sh"
+    has out "waiting or still starting" "upgrade-state.sh says the same"
+    hasnt out "tini" "and doesn't name tini either"
+    # Under tini every orphan's parent is PID 1, so a process of www-data's named apache2 can have PID 1 as its parent
+    docker exec -u www-data "${busy_box}" sh -c 'cp /bin/sleep /tmp/apache2 && (/tmp/apache2 600 > /dev/null 2>&1 &)'
+    run "SUITECRM_HOST=${busy_box} $S/run-in-suitecrm.sh --check"
+    is_rc 75 "a process of www-data's named apache2 whose parent is PID 1 is not Apache"
+    docker exec "${busy_box}" bash -c 'echo > /tmp/go'
+    deadline=$((SECONDS + 30))
+    until docker exec "${busy_box}" sh -c 'grep -qx apache2 /proc/[0-9]*/comm 2> /dev/null' || [ "${SECONDS}" -ge "${deadline}" ]; do sleep 0.2; done
+    run "SUITECRM_HOST=${busy_box} $S/run-in-suitecrm.sh --check"
+    is_rc 0 "once tini's child is Apache, the scripts run"
+    run "SUITECRM_HOST=${busy_box} $S/upgrade-state.sh"
+    has out "Start-up: finished (Apache is serving)." "and upgrade-state.sh says the start-up has finished"
+    run "SUITECRM_HOST=${busy_box} $S/verify-health.sh"
+    has out "finished (Apache is serving)" "and so does verify-health.sh"
     docker rm -f "${busy_box}" > /dev/null 2>&1
     busy_box=''
 
@@ -1165,6 +1229,50 @@ if wants users; then
     run "$S/users.sh role-unassign sally 'Sales Rep'"
     json '.roles | length' 0 "role-unassign takes the role away"
     json '.roles_before[0]' "Sales Rep" "and says which roles she had"
+
+    # The Customer Kit's link (D503-150): SuiteCRM's start makes its user and its role with fixed ids, and no script
+    # changes them. This stack is no kit, so three rows stand in: the link's id under another login (a renamed link),
+    # the link's login under another id (the clash the start refuses), and the link's role.
+    kit_user=b4f0377e-0396-41c7-85ad-83a6a9ce37a8
+    kit_clash=c1a5c1a5-0000-4000-8000-00000000c1a5
+    kit_role=54c225cb-7805-44d7-80b5-11298327e9bf
+    sc_db_sql "INSERT INTO users (id, user_name, last_name, status, employee_status, is_admin, portal_only, deleted, date_entered, date_modified) VALUES ('${kit_user}', 'ls-renamed', 'LimeSurvey link', 'Active', 'Active', 0, 1, 0, UTC_TIMESTAMP(), UTC_TIMESTAMP()), ('${kit_clash}', 'limesurvey-link', 'Clash', 'Active', 'Active', 0, 0, 0, UTC_TIMESTAMP(), UTC_TIMESTAMP()); INSERT INTO acl_roles (id, name, description, deleted, date_entered, date_modified) VALUES ('${kit_role}', 'LimeSurvey link', '', 0, UTC_TIMESTAMP(), UTC_TIMESTAMP())"
+    kit_says="is the Customer Kit's link to LimeSurvey. SuiteCRM sets it up at every start, so it isn't made or changed here."
+    run "$S/users.sh show ls-renamed"
+    is_rc 0 "(the renamed link's user is there, and show reads it)"
+    for kit_cmd in "deactivate ls-renamed" "activate ls-renamed" "set-admin ls-renamed yes --yes-admin" "set-admin ls-renamed no" "role-assign ls-renamed 'Sales Rep'" "role-unassign ls-renamed 'Sales Rep'" "group-add ls-renamed 'West Team'" "group-remove ls-renamed 'West Team'"; do
+        run "$S/users.sh ${kit_cmd}"
+        is_rc 2 "users.php refuses ${kit_cmd%% *} of the link's user, found by its id"
+        has err "\"ls-renamed\" ${kit_says}" "and says that it is the Customer Kit's link"
+    done
+    run "$S/users.sh deactivate limesurvey-link"
+    is_rc 2 "users.sh refuses the link's login itself"
+    run "$S/run-in-suitecrm.sh php users.php set-admin LimeSurvey-Link yes -"
+    is_rc 2 "users.php refuses the link's login in another case too, without users.sh"
+    has err "${kit_says}" "and says that it is the Customer Kit's link"
+    run "$S/run-in-suitecrm.sh php users.php group-add limesurvey-link 'West Team'"
+    is_rc 2 "and group-add of it"
+    run_in 'Not-Set-Here-7q' "$S/run-in-suitecrm.sh --stdin php users.php set-password ls-renamed -"
+    is_rc 2 "users.php refuses a password for the link's user, found by its id"
+    run_in 'Not-Set-Here-7q' "$S/run-in-suitecrm.sh --stdin php users.php create LimeSurvey-Link Lime Link link@example.test 0"
+    is_rc 2 "and a new user with the link's login, refused before the check that it exists"
+    has err "${kit_says}" "and says that it is the Customer Kit's link"
+    before="$(sc_agent 'ls ~/suitecrm-passwords | wc -l')"
+    run "$S/temp-password.sh --yes-reset ls-renamed"
+    is_rc 2 "temp-password.sh refuses the link's user, found by its id"
+    has err "\"ls-renamed\" ${kit_says}" "and says that it is the Customer Kit's link"
+    after="$(sc_agent 'ls ~/suitecrm-passwords | wc -l')"
+    if [ "${before}" = "${after}" ]; then ok "and leaves no password file"; else bad "and leaves no password file" "${before} before, ${after} after"; fi
+    run "$S/users.sh role-set 'LimeSurvey link' Leads edit all"
+    is_rc 2 "role-set refuses the link's role"
+    has err "is the role of the Customer Kit's link to LimeSurvey" "and says so"
+    run "$S/users.sh role-assign sally 'LimeSurvey link'"
+    is_rc 2 "role-assign of the link's role to someone else is refused too"
+    sql_is "SELECT CONCAT(status, ' ', is_admin, ' ', IFNULL(user_hash, '-'), ' ', user_name) FROM users WHERE id = '${kit_user}'" "Active 0 - ls-renamed" "nothing was changed on the link's user"
+    sql_is "SELECT (SELECT COUNT(*) FROM acl_roles_users WHERE deleted = 0 AND user_id = '${kit_user}') + (SELECT COUNT(*) FROM securitygroups_users WHERE deleted = 0 AND user_id = '${kit_user}')" 0 "and it got no role or group"
+    sql_is "SELECT (SELECT COUNT(*) FROM acl_roles_actions WHERE deleted = 0 AND role_id = '${kit_role}') + (SELECT COUNT(*) FROM acl_roles_users WHERE deleted = 0 AND role_id = '${kit_role}')" 0 "and the link's role got no setting and no member"
+    sql_is "SELECT status FROM users WHERE id = '${kit_clash}'" Active "and the other user named limesurvey-link is as it was"
+    sc_db_sql "DELETE FROM acl_roles_users WHERE user_id = '${kit_user}' OR role_id = '${kit_role}'; DELETE FROM securitygroups_users WHERE user_id = '${kit_user}'; DELETE FROM acl_roles_actions WHERE role_id = '${kit_role}'; DELETE FROM acl_roles WHERE id = '${kit_role}'; DELETE FROM users WHERE id IN ('${kit_user}', '${kit_clash}')"
 
     # "Only her own records": the first user's account is the main admin's, the second user is sally
     run "$S/users.sh role-create 'Own Accounts'"
@@ -1960,16 +2068,95 @@ if wants scheduler; then
     if [ "${planted}" = www-data ]; then ok "and nothing was changed: the planted folder and the real one are as they were"; else bad "and nothing was changed: the planted folder and the real one are as they were" "${planted}"; fi
     sc_app_root "rm -rf ${state_dir} && mv ${state_dir}.ops-test-keep ${state_dir}"
 
-    run "$S/scheduler.sh release --yes-release"
+    # A restored database's last run can be far older than the hold. The release waits for the first pass, so
+    # that verify-health.sh run right after it finds that scheduled jobs ran (the 2:11 AM AMBER of 12-20).
+    sc_db_sql "UPDATE schedulers SET last_run = UTC_TIMESTAMP() - INTERVAL 20 MINUTE WHERE deleted = 0 AND last_run IS NOT NULL"
+    timed "$S/scheduler.sh release --yes-release"
     is_rc 0 "release with the yes lets it go"
+    if [ "${took}" -lt 100 ]; then ok "and it ends within 100 s (${took} s; D503-918)"; else bad "and it ends within 100 s (D503-918)" "${took} s"; fi
     has out "What starts now" "and says what starts now"
     has out "Campaign emails waiting: ${waiting} (${due} due now)" "with the same numbers"
+    # A busy test machine can take more than 75 s to the first pass: then the release says it is still waiting, and
+    # the command it gives finds the pass, as the AI Assistant would run it.
+    pass_after_release "a release"
+    has out "The scheduler's first pass after the release ran at" "and it waits for the scheduler's first pass, and says when it ran"
+    run "$S/verify-health.sh"
+    if grep -Eq '^  OK +scheduler ' <<< "${out}"; then ok "so verify-health.sh right after the release finds that scheduled jobs ran"; else bad "so verify-health.sh right after the release finds that scheduled jobs ran" "$(grep -E 'scheduler' <<< "${out}")"; fi
     held="$(sc_app_root "test -e ${state_dir}/scheduler-held && echo yes || echo no")"
     if [ "${held}" = no ]; then ok "the hold is gone"; else bad "the hold is gone"; fi
     sc_db_sql "DELETE FROM emailman WHERE related_id LIKE 'ops-test-queue-%'"
     run "$S/scheduler.sh release --yes-release"
     is_rc 0 "releasing a scheduler that is not held is fine"
     has out "was not held" "and says so"
+    # No pass comes in the release's wait when every scheduled job is switched off: the release ends within 100 s
+    # (the AI Assistant's Bash tool stops a command at 2 minutes, D503-918), says it is still waiting, and gives the
+    # command that waits more; that command, run while no job runs, does the same, and once a job runs, finds the pass.
+    sc_db_sql "CREATE TABLE ops_test_schedulers AS SELECT id, status FROM schedulers"
+    sc_db_sql "UPDATE schedulers SET status = 'Inactive'"
+    ops_state "touch ${state_dir}/scheduler-held"
+    last_before="$(sc_db_sql "SELECT COALESCE(MAX(last_run), 'none') FROM schedulers WHERE deleted = 0")"
+    timed "$S/scheduler.sh release --yes-release"
+    is_rc 0 "a release after which no scheduled job runs ends with 0 all the same: the scheduler is released"
+    if [ "${took}" -lt 100 ]; then ok "and it ends within 100 s (${took} s; D503-918)"; else bad "and it ends within 100 s (D503-918)" "${took} s"; fi
+    has out "Still waiting for the scheduler's first pass: no scheduled job has run since the release (this waited " "and it says that it is still waiting"
+    again="$(again_cmd)"
+    if [ -n "${again}" ]; then ok "and what to run to keep waiting, whole (${again})"; else bad "and what to run to keep waiting, whole" "${out}"; fi
+    if [ "${again}" = "scheduler.sh wait-pass '${last_before}'" ]; then ok "with the last run from before the release in it (${last_before})"; else bad "with the last run from before the release in it" "wanted: scheduler.sh wait-pass '${last_before}'"$'\n'"got: ${again}"; fi
+    timed "$S/${again}"
+    is_rc 0 "that command, while no job runs, ends with 0"
+    if [ "${took}" -lt 100 ]; then ok "and within 100 s (${took} s)"; else bad "and within 100 s" "${took} s"; fi
+    has out "Still waiting for the scheduler's first pass" "and says it is still waiting, with the same command"
+    if [ "$(again_cmd)" = "${again}" ]; then ok "the same command again"; else bad "the same command again" "${out}"; fi
+    sc_db_sql "UPDATE schedulers s JOIN ops_test_schedulers o ON o.id = s.id SET s.status = o.status"
+    sc_db_sql "DROP TABLE ops_test_schedulers"
+    timed "$S/${again}"
+    pass_after_release "once a job runs"
+    has out "The scheduler's first pass after the release ran at" "once a job runs, the command finds the first pass and says when it ran"
+    ran="$(sed -n "s/.*first pass after the release ran at \(.*\) UTC\..*/\1/p" <<< "${out}" | head -n 1)"
+    if [ -n "${ran}" ] && { [ "${last_before}" = none ] || [[ "${ran}" > "${last_before}" ]]; }; then ok "and that pass came after the release (${ran}, after ${last_before})"; else bad "and that pass came after the release" "ran at: ${ran:-none}, last run before: ${last_before}"; fi
+    run "$S/scheduler.sh wait-pass 'yesterday'"
+    is_rc 64 "wait-pass takes only the last run a Still waiting line gives"
+    ops_state "touch ${state_dir}/scheduler-held"
+    run "$S/scheduler.sh wait-pass none"
+    is_rc 64 "wait-pass is refused while the scheduler is held"
+    has err "refused: the scheduler is held" "and says why"
+    # A release whose wait for the first pass fails (a copy of the skill whose wait-pass refuses) says that it could
+    # not check, never that it is still waiting.
+    ops_state "touch ${state_dir}/scheduler-held"
+    run "set -e; rm -rf /tmp/sc-waitfail; cp -a ${S%/scripts} /tmp/sc-waitfail; sed -i \"/case 'wait-pass':/a sc_fail(70, 'the test makes wait-pass fail');\" /tmp/sc-waitfail/scripts/remote/scheduler.php; grep -q 'the test makes wait-pass fail' /tmp/sc-waitfail/scripts/remote/scheduler.php; /tmp/sc-waitfail/scripts/scheduler.sh release --yes-release"
+    is_rc 0 "a release whose wait for the first pass fails ends with 0 all the same: the scheduler is released"
+    has out "could not check for the scheduler's first pass" "and it says that it could not check for the first pass"
+    if [[ ${out} != *"Still waiting"* ]]; then ok "never that it is still waiting"; else bad "never that it is still waiting" "${out}"; fi
+    run "rm -rf /tmp/sc-waitfail"
+    # A release whose own steps are slow (a copy of the skill whose queued-text takes 40 s) waits that much less for the
+    # first pass, so the whole command still ends within 100 s (D503-918). No job runs, so the wait runs to its end.
+    sc_db_sql "CREATE TABLE ops_test_schedulers AS SELECT id, status FROM schedulers"
+    sc_db_sql "UPDATE schedulers SET status = 'Inactive'"
+    ops_state "touch ${state_dir}/scheduler-held"
+    timed "set -e; rm -rf /tmp/sc-slow; cp -a ${S%/scripts} /tmp/sc-slow; sed -i \"/case 'queued-text':/a sleep(40);\" /tmp/sc-slow/scripts/remote/scheduler.php; grep -q 'sleep(40);' /tmp/sc-slow/scripts/remote/scheduler.php; /tmp/sc-slow/scripts/scheduler.sh release --yes-release"
+    is_rc 0 "a release whose own steps take 40 s ends with 0"
+    if [ "${took}" -lt 100 ]; then ok "and within 100 s all the same (${took} s): it waits that much less"; else bad "and within 100 s all the same: it waits that much less" "${took} s"; fi
+    waited="$(sed -n 's/.*(this waited \([0-9]*\) seconds).*/\1/p' <<< "${out}" | head -n 1)"
+    if [ -n "${waited}" ] && [ "${waited}" -lt 75 ]; then ok "and says how long it waited (${waited} s)"; else bad "and says how long it waited, less than 75 s" "${waited:-no such line}"$'\n'"${out}"; fi
+    run "rm -rf /tmp/sc-slow"
+    sc_db_sql "UPDATE schedulers s JOIN ops_test_schedulers o ON o.id = s.id SET s.status = o.status"
+    sc_db_sql "DROP TABLE ops_test_schedulers"
+    # Held, with staff's pause file there too: on Clouve's image, whose loop honours that file, the release removes the
+    # hold, says that nothing starts yet, and does not wait for a pass that can't come. A plain SuiteCRM (the stack's
+    # stand-in mode) has no such loop, so the file stops nothing there: the release says nothing of it and waits.
+    ops_state "touch ${state_dir}/scheduler-held ${state_dir}/loops-paused"
+    began=${SECONDS}
+    run "$S/scheduler.sh release --yes-release"
+    is_rc 0 "with staff's pause file there too, a release removes the hold"
+    if sc_app_root "grep -q loops-paused /clouve/suitecrm/installer/loops.sh 2>/dev/null"; then
+        has out "Nothing starts yet, though" "and says that nothing starts yet"
+        if [ $((SECONDS - began)) -lt 30 ] && [[ ${out} != *"Still waiting"* ]]; then ok "without waiting for a pass that can't come"; else bad "without waiting for a pass that can't come" "$((SECONDS - began)) s"$'\n'"${out}"; fi
+    elif [[ ${out} != *"Nothing starts yet"* ]]; then
+        ok "on a SuiteCRM without the image's loop, it doesn't say that the pause file stops anything"
+    else
+        bad "on a SuiteCRM without the image's loop, it doesn't say that the pause file stops anything" "${out}"
+    fi
+    ops_state "rm -f ${state_dir}/loops-paused"
     run "$S/scheduler.sh run-once"
     is_rc 0 "run-once runs one scheduler pass"
     run "$S/scheduler.sh status"
@@ -2623,8 +2810,7 @@ CLIENT
     waits=''
     for _ in $(seq 1 60); do
         if sc_agent 'SSHPASS="$(clv-secret CLOUVE_OPS_PASSWORD)" sshpass -e ssh -n -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 clouve-ops@${SUITECRM_HOST} true' > /dev/null 2>&1; then
-            pid1="$(docker exec "${SC_APP}" cat /proc/1/comm 2> /dev/null)"
-            if [ "${pid1}" = apache2 ]; then waits=no; break; fi
+            if apache_ready "${SC_APP}"; then waits=no; break; fi
             if grep -q 'restore-in-progress' < <(docker logs --since "${restarted}" "${SC_APP}" 2>&1); then waits=yes; break; fi
         fi
         sleep 1
@@ -2894,7 +3080,7 @@ if wants health; then
 
     # A container that waits: PID 1 is not Apache, the sshd answers. First with a restore marker, then without.
     busy_box="${SC_STACK_PREFIX}-wait-${main_id}"
-    docker run -d --name "${busy_box}" --network "${SC_NET}" --memory 512m --entrypoint bash "$(sc_stack_app_image)" \
+    docker run ${HOG_CPUSET:+--cpuset-cpus="$HOG_CPUSET"} -d --name "${busy_box}" --network "${SC_NET}" --memory 512m --entrypoint bash "$(sc_stack_app_image)" \
         -c 'ssh-keygen -A >/dev/null; mkdir -p /run/sshd; /usr/sbin/sshd; exec sleep infinity' > /dev/null
     docker exec -i "${busy_box}" bash -c 'IFS= read -r p; printf "clouve-ops:%s\n" "$p" | chpasswd' <<< "${SC_PW_OPS}"
     docker exec "${busy_box}" bash -c "mkdir -p /var/www/html/tmp && install -d -m 700 ${state_dir} && chmod 00700 ${state_dir} && touch ${state_dir}/restore-in-progress && echo 8.10.2 > /var/www/html/VERSION"

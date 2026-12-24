@@ -6,10 +6,15 @@ Use this playbook when the user reports the Moodle site is returning HTTP 500 (I
 
 ```bash
 curl -sI "http://${MOODLE_HOST}/login/index.php"
+# X-Clouve-Standin: moodle            ← a stand-in answers, not Moodle: see below, whatever the status
 # HTTP/1.1 500 Internal Server Error  ← that's the symptom
-# HTTP/1.1 503 Service Unavailable    ← maintenance mode is on (different problem; see step 1.5)
+# HTTP/1.1 503 Service Unavailable    ← with no X-Clouve-Standin header: maintenance mode is on (different problem; see step 1.5)
 # HTTP/1.1 200 OK                     ← site is up. The user may be wrong, or the problem is partial.
 ```
+
+Read the headers before the status. While Moodle is stopped for Clouve support, or while its first install runs, a stand-in answers on port 80 instead of Moodle. The login page gets `503 Service Unavailable` with the header `X-Clouve-Standin: moodle` and the text "Moodle needs Clouve support" or "Moodle is being set up". That 503 isn't maintenance mode, and this playbook doesn't apply: don't run `admin/cli/maintenance.php` or any other Moodle code. Run `scripts/verify-health.sh`, which says which page answers.
+- **Stopped.** Read the note with `sudo cat /var/www/html/.clouve-state/needs-attention` over the clouve-ops channel, tell the user its reason, and never remove it. Clouve support repairs or restores the site.
+- **Being set up.** The first install is still running. Tell the user, and check again in a few minutes.
 
 If `200 OK`, ask the user for:
 - The exact URL where they saw the 500.
@@ -44,7 +49,7 @@ Capture the **first** fatal in the burst (the rest are usually downstream of it)
 
 ## Step 1.5: Maintenance mode?
 
-If the response is 503 with a "Site is undergoing maintenance" page, that's **not** a 500 — it's `admin/cli/maintenance.php --enable` having been called.
+If the response is 503 with a "Site is undergoing maintenance" page and no `X-Clouve-Standin` header, that's **not** a 500 — it's `admin/cli/maintenance.php --enable` having been called.
 
 ```sql
 SELECT value FROM mdl_config WHERE name='maintenance_enabled';
@@ -186,7 +191,7 @@ If Redis is down, the immediate fix is to switch to the DB session handler:
 $CFG->session_handler_class = '\core\session\database';
 ```
 
-Then reload Apache (`sudo apachectl graceful` over the `clouve-ops` channel). Users will lose their sessions but the site stays up. Get Redis back, then switch back.
+Then reload Apache (`sudo apachectl graceful` over the `clouve-ops` channel; only while `scripts/verify-health.sh` shows no stand-in: with one, Apache isn't running). Users will lose their sessions but the site stays up. Get Redis back, then switch back.
 
 ## Step 3h: rootdirpublic
 

@@ -64,7 +64,7 @@ All URL work goes through [playbooks/change-site-url.md](../playbooks/change-sit
 `$table_prefix` comes from `WORDPRESS_TABLE_PREFIX` (`wp_` on Shape A). Two reasons it is frozen on a live install:
 
 - Standard WordPress: the prefix is baked into row *data*, not just table names (`wp_user_roles` option, `wp_capabilities` usermeta) — renaming tables alone half-migrates.
-- Shape A specific: the entrypoint's install-detection probes the **hardcoded** `wp_options` table name, ignoring the env var. A non-default prefix makes every boot think the site is uninstalled and run a second `wp core install` into the same database.
+- Shape A specific: from 5.0.3 the entrypoint's install detection reads `${WORDPRESS_TABLE_PREFIX}options`, so a prefix changed on a live site finds no such table on a volume that holds a site, and the start stops for support. Under 5.0.2 it probed the **hardcoded** `wp_options` table name, and a non-default prefix made every boot think the site was uninstalled and run a second `wp core install` into the same database.
 
 Per [SKILL.md](../SKILL.md) principle 10 and its gate: **refuse** prefix changes on a live install.
 

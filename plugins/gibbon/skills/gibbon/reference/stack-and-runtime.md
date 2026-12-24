@@ -1,6 +1,6 @@
 # Stack & Runtime
 
-Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemRequirements` array) and `composer.json`. The Clouve image ([apps/gibbon/image/Dockerfile](../../image/Dockerfile)) pins concrete versions that satisfy them.
+Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemRequirements` array) and `composer.json`. The Clouve image (`apps/gibbon/image/Dockerfile` in Clouve's magneto repo) pins concrete versions that satisfy them.
 
 ## PHP
 
@@ -23,7 +23,7 @@ Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemReq
 
 | Item | Required | Shipped |
 |---|---|---|
-| MySQL | `>= 8.0` | MySQL 8.0 ([apps/gibbon/image/mysql/Dockerfile](../../image/mysql/Dockerfile)) |
+| MySQL | `>= 8.0` | MySQL 8.0 (`apps/gibbon/image/mysql/Dockerfile` in Clouve's magneto repo) |
 | Collation | InnoDB + `utf8mb3` | `utf8mb3` (v30.0.01 fixed a collation bug for MariaDB hosts — MariaDB installs are unsupported in this app) |
 
 **Character set trap:** Gibbon's schema (`gibbon.sql`) declares `CHARSET=utf8mb3`. MariaDB treats `utf8` as an alias differently than MySQL 8 does, which is why v30.0.01 explicitly notes "fixed default collation in gibbon.sql causing installation issues for MariaDB systems." The Clouve Gibbon app ships MySQL 8, not MariaDB — do not help a tenant swap the DB image for MariaDB without warning about this.
@@ -59,7 +59,8 @@ Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemReq
 │   └── <tenant files>               ← user-uploaded content
 ├── customAssets/                    ← optional: theme overrides, custom logos
 ├── themes/<ThemeName>/
-├── clouve/installed/                ← Clouve-side install sentinel (versions)
+├── clouve/installed/                ← Clouve-side version markers
+├── .clouve-state/                   ← the install gate's record (root's, from 5.0.3)
 └── var/log/                         ← Gibbon's own log dir (distinct from /var/log)
 
 /clouve/                             ← image-layer scratch (NOT a volume — reset on each pod start)
@@ -68,9 +69,9 @@ Gibbon v30.0.01's declared requirements come from `version.php` (the `$systemReq
 │   └── installer/                   ← entrypoint.sh, install.sh, upgrade.sh, auto.php, ...
 └── skills/gibbon/plugin/skills/gibbon/  ← THIS skill, staged by the marketplace loader (Magneto Agent container only); login-time symlink at ~/.claude/skills/gibbon
 
-/var/log/gibbon-cron.log             ← our cron wrapper's log
-/var/log/gibbon-cron.state/          ← per-task lastrun timestamps
-/etc/cron.d/gibbon-cron              ← rendered from GIBBON_CRON_INTERVAL at container start
+/var/log/gibbon-cron.log             ← the scheduled tasks' log
+/var/www/html/.clouve-state/         ← root's records on the volume: each scheduled task's last run and choice, a stop's note
+/etc/cron.d/gibbon-cron              ← written at container start
 ```
 
 **Writable paths:** after `upgrade.sh` runs, the whole `/var/www/html` tree is `chown www-data:www-data` + `chmod -R 755`. Hot paths that Apache writes to during normal operation:
@@ -86,7 +87,7 @@ Don't edit files in `vendor/` in place. At each start the image puts its own lib
 
 ## Container env surface
 
-The installer and runtime read these env vars. Declared in [apps/gibbon/clv-docker-compose.yml](../../clv-docker-compose.yml):
+The installer and runtime read these env vars. Declared in `apps/gibbon/clv-docker-compose.yml` (in Clouve's magneto repo):
 
 | Var | Purpose | Set by |
 |---|---|---|
@@ -102,7 +103,7 @@ The installer and runtime read these env vars. Declared in [apps/gibbon/clv-dock
 | `GIBBON_CURRENCY` | default `USD $` | same |
 | `GIBBON_AUTOINSTALL` | `1` — drive non-interactive install | `static` |
 | `GIBBON_LOG_LEVEL` | Apache `LogLevel` (`debug`/`info`/`warn`/`error`) | `static` |
-| `GIBBON_CRON_INTERVAL` | crontab expression for the scheduled-tasks tick | `userConfigurable` (default `* * * * *`) |
+| `GIBBON_CRON_INTERVAL` | nothing from release 5.0.4, where each task has its own hour. On an older image, the crontab schedule of `gibbon-cron.sh` | an older site may still have it |
 | `DEMO_DATA` | `Y` or `N` | `static` — always `N` in this app |
 | `ENABLE_MOODLE_INTEGRATION`, `GIBBON_INTEGRATION_SQL_*` | Moodle-view creation | only set by the `education-kit` bundle |
 

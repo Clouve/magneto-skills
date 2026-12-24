@@ -129,6 +129,26 @@ function sc_is_main_admin($user, string $mainLogin): bool
     return $mainLogin !== '' && strcasecmp((string) $user->user_name, $mainLogin) === 0;
 }
 
+// The Customer Kit's link to LimeSurvey: SuiteCRM's start makes its user and its role with these ids and names, and
+// puts them right at every start (the image's installer/link-setup.php).
+const SC_KIT_LINK_USER_ID = 'b4f0377e-0396-41c7-85ad-83a6a9ce37a8';
+const SC_KIT_LINK_LOGIN = 'limesurvey-link';
+const SC_KIT_LINK_ROLE_ID = '54c225cb-7805-44d7-80b5-11298327e9bf';
+const SC_KIT_LINK_ROLE = 'LimeSurvey link';
+
+/** True when the user is the Customer Kit's link: its id, or its login in any case (a renamed one has the id). */
+function sc_is_kit_link($user): bool
+{
+    return (string) $user->id === SC_KIT_LINK_USER_ID || strcasecmp((string) $user->user_name, SC_KIT_LINK_LOGIN) === 0;
+}
+
+/** True when the role is the Customer Kit link's role: its id, or its name in any case. */
+function sc_is_kit_link_role($role): bool
+{
+    return (string) $role->id === SC_KIT_LINK_ROLE_ID
+        || strcasecmp(html_entity_decode((string) $role->name, ENT_QUOTES), SC_KIT_LINK_ROLE) === 0;
+}
+
 /** Finds a user by login. Returns the bean, or null. */
 function sc_find_user(string $login)
 {

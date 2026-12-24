@@ -54,24 +54,28 @@ Selection logic in `start()`:
 
 ## Restarting Odoo
 
-tini is PID 1 in the Odoo container. It runs the entrypoint, which starts the clouve-ops `sshd` in the background, detached, and then `exec`s into `/usr/bin/python3 /usr/bin/odoo -c /etc/odoo/odoo.conf`. So Odoo and `sshd` are both tini's children, and `sshd` keeps running while Odoo restarts. On images built from 2026-11-03 on, Odoo runs as the `odoo` user (the entrypoint drops to it before the `exec`), never as root. tini reaps finished processes and passes signals on to Odoo. To restart Odoo, send `SIGHUP` to PID 1 over the clouve-ops channel:
+tini is PID 1 in the Odoo container. It runs the entrypoint, which starts the clouve-ops `sshd` in the background, detached, and then `exec`s into `/usr/bin/python3 /usr/bin/odoo -c /etc/odoo/odoo.conf`. So Odoo and `sshd` are both tini's children, and `sshd` keeps running while Odoo restarts. On images built from 2026-11-03 on, Odoo runs as the `odoo` user (the entrypoint drops to it before the `exec`), never as root. tini reaps finished processes and passes signals on to Odoo. To restart Odoo, run the skill's script. It sends `SIGHUP` to PID 1 over the clouve-ops channel and waits until Odoo answers:
 
 ```bash
-SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${ODOO_HOST} \
-  'grep -q odoo /proc/1/cmdline && sudo kill -HUP 1'
-for i in $(seq 1 30); do
-  sleep 2
-  curl -fsS -o /dev/null "http://${ODOO_HOST}:8069/web/health" && { echo "Odoo is back"; break; }
-done
+bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh
 ```
+
+Never send the signal by hand. While Odoo is stopped or its first install runs, the start script is there instead of Odoo, and the signal ends it; the script checks for that and restarts nothing ([When a stand-in answers](#when-a-stand-in-answers)).
 
 Odoo gives in-flight requests up to a second, logs "Initiating server reload", and re-executes itself with the same arguments (`_reexec()` in `odoo/service/server.py`). The container keeps running, `sshd` and your SSH session survive, and `/web/health` answers again within seconds. Checked on Odoo 19 on 2026-10-20: about half a second on a small database, two restarts in a row, same container, no container restart. Checked again on the 2026-11-02 image, with tini: Odoo re-executed itself as the same process, tini stayed PID 1, and clouve-ops could still log in. The new process reads `odoo.conf` and `addons_path` again, so it loads a module folder just added to `/mnt/extra-addons`. It does not rerun the entrypoint, so environment changes don't apply.
 
-Odoo images built before 2026-11-02 have no tini. There the entrypoint `exec`s straight into Odoo, which is PID 1, and the same command restarts it: the `grep` finds `odoo` in either command line. Odoo never reaps processes it didn't start, so on those images every finished SSH session leaves a `<defunct>` process behind until the container restarts. Each one holds nothing but a process-table slot.
+Odoo images built before 2026-11-02 have no tini. There the entrypoint `exec`s straight into Odoo, which is PID 1, and the same script restarts it: it finds Odoo as PID 1 or as its child. Odoo never reaps processes it didn't start, so on those images every finished SSH session leaves a `<defunct>` process behind until the container restarts. Each one holds nothing but a process-table slot.
 
-Odoo images built before 2026-11-03 put the database password on Odoo's command line (their entrypoint passed `--db_password`). From 2026-11-03 on, Odoo reads it from `odoo.conf` only, which the image writes from the deployment's settings at every start. Never `ALTER ROLE` the database user yourself. For a new database password: if your organization's admins see Database password on the deployment's Settings tab, one of them can press Rotate database password there. Otherwise Clouve support can do it for you. It sets a new password in the database and in the deployment's settings, and restarts Odoo and the AI Assistant (this session ends), so Odoo is down for a minute or two. A deployment can still run an older image, so never print a command line in the Odoo container: no `cat` of a `/proc/*/cmdline` file and no `ps` that shows arguments (`ps aux`, `ps -ef`). The restart's `grep -q` prints nothing.
+Odoo images built before 2026-11-03 put the database password on Odoo's command line (their entrypoint passed `--db_password`). From 2026-11-03 on, Odoo reads it from `odoo.conf` only, which the image writes from the deployment's settings at every start. Never `ALTER ROLE` the database user yourself. For a new database password: if your organization's admins see Database password on the deployment's Settings tab, one of them can press Rotate database password there. Otherwise Clouve support can do it for you. It sets a new password in the database and in the deployment's settings, and restarts Odoo and the AI Assistant (this session ends), so Odoo is down for a minute or two. A deployment can still run an older image, so never print a command line in the Odoo container: no `cat` of a `/proc/*/cmdline` file and no `ps` that shows arguments (`ps aux`, `ps -ef`). The restart script prints none.
 
 Installing or upgrading a module needs no restart (see [playbooks/install-or-upgrade-module.md](../playbooks/install-or-upgrade-module.md)). Don't send `SIGTERM` or `SIGKILL` to Odoo or to tini: Odoo exits, and the container stops with it. And don't hand restarts to the tenant: the Clouve dashboard has no restart button.
+
+## When a stand-in answers
+
+While Odoo's start is stopped for Clouve support, or while its first install runs, a stand-in answers on port 8069 instead of Odoo. It answers `/` and `/web/health` with `200` and a page titled "Odoo needs Clouve support" or "Odoo is being set up", and every answer has the header `X-Clouve-Standin: odoo`. At those times a `200` tells you nothing about Odoo. `scripts/verify-health.sh` says which page answers.
+
+- **Stopped.** Read the note with `sudo cat /var/lib/odoo/.clouve-state/needs-attention` over the clouve-ops channel and tell the user its reason. Stop there: no restart, no `odoo` command, no module work, restore or repair of your own. An `odoo` command that installs or upgrades makes the database when it is missing, with an admin whose password is `admin`. Never remove the note or `/var/lib/odoo/.clouve-state/installed`. Clouve support repairs or restores the site.
+- **Being set up.** The first install is still running, and a restart would end it. Tell the user, and check again in a few minutes.
 
 ## Canonical paths (this image)
 

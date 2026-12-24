@@ -104,12 +104,16 @@ if [ ! -f "${root}/VERSION" ]; then
 fi
 
 cd "${root}" || exit 1
+# The scheduler: a pass at most once a minute, and the hold looked at every 5 seconds, so that a pass follows a
+# release within seconds, as the image's own loop (it looks every 15 seconds) does.
 (
+    last=-60
     while :; do
-        if ! state_has scheduler-held && ! state_has restore-in-progress; then
+        if ! state_has scheduler-held && ! state_has restore-in-progress && [ $((SECONDS - last)) -ge 60 ]; then
+            last=${SECONDS}
             su -s /bin/bash www-data -c 'php bin/console schedulers:run' > /dev/null 2>&1
         fi
-        sleep 60
+        sleep 5
     done
 ) &
 (

@@ -10,7 +10,7 @@ How you reach LimeSurvey from the Magneto Agent container: the three channels, w
 | HTTP to port 8080 | What a visitor gets | `curl` to `http://${LIMESURVEY_HOST}:8080/` |
 | MySQL over TCP | Read-only queries | `mysql` with the password in `MYSQL_PWD` |
 
-The agent has no `docker` and no `kubectl`. It can't restart a container or read a container's stdout log.
+The agent has no `docker` and no `kubectl`. It can't restart a container or read a container's log.
 
 ## How a script reaches the container
 

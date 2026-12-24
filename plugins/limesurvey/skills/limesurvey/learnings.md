@@ -8,7 +8,7 @@ Each entry: dated (ISO-8601), terse, leads with the fact. If an entry grows past
 
 ## What does NOT go here
 
-- Secrets. Ever. (Including the literal value of `CLOUVE_OPS_PASSWORD`, the AI Assistant's access key (`MAGNETO_AGENT_LLM_KEY`), the database and admin passwords, an SMTP password, or a participant's access code.)
+- Secrets. Ever. (Including the literal value of `CLOUVE_OPS_PASSWORD`, the AI Assistant's access key (`MAGNETO_AGENT_LLM_KEY`), the database and admin passwords, an SMTP password, the Customer Kit link's client secret, or a participant's access code.)
 - Anything from a survey's answers or its participant list.
 
 The rest of what stays out is in [SKILL.md → What does NOT qualify](SKILL.md#what-does-not-qualify).

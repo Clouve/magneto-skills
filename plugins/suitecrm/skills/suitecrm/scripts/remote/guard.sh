@@ -31,7 +31,7 @@
 #   - an install stamp is there;
 #   - the upgrade's phase is backup, upgrade, restore or as-is, or its in-progress marker is there;
 #   - a restore marker is there (a restore is under way, or was cut off);
-#   - PID 1 is not Apache: the image's start-up runs installs and upgrades before it becomes Apache, and it
+#   - Apache is not serving (sc_pid1): the image's start-up runs installs and upgrades before it becomes Apache, and it
 #     waits there, without Apache, when a restore was cut off or the site is between two versions. The image
 #     marks which wait it is in with an empty file of root's in /run, which its stand-in page reads:
 #     /run/clouve-suitecrm-restoring while it waits for a restore's marker to go, and
@@ -209,11 +209,43 @@ sc_upgrade_phase() {
     return 0
 }
 
-# sc_pid1: the name of PID 1
+# sc_pid1: the name of the container's main process, "apache2" once Apache serves. Up to 5.0.2 Apache is PID 1. From
+# 5.0.3 PID 1 is tini, which runs the image's start-up, and the start-up becomes Apache: Apache serves when a process of
+# root's whose parent is PID 1 is apache2 (/proc/<pid>/stat: the name is between the first "(" and the last ")", and
+# the parent is the second field after it). Only root's count, because every orphan's parent is PID 1 under tini, and
+# www-data could leave one named apache2. While there is none it names tini's first child of root's, the start-up,
+# never tini; with no such child, nothing.
 sc_pid1() {
-    local name=''
+    local name='' line comm rest pid ppid first='' first_pid='' stat key real uid
     IFS= read -r name 2> /dev/null < /proc/1/comm || :
-    printf '%s' "${name}"
+    if [ "${name}" != tini ]; then
+        printf '%s' "${name}"
+        return 0
+    fi
+    for stat in /proc/[0-9]*/stat; do
+        IFS= read -r line 2> /dev/null < "${stat}" || continue
+        comm="${line#*(}"
+        comm="${comm%)*}"
+        rest="${line##*) }"
+        ppid="${rest#* }"
+        ppid="${ppid%% *}"
+        [ "${ppid}" = 1 ] || continue
+        pid="${line%% *}"
+        uid=''
+        while IFS=$'\t' read -r key real _; do
+            if [ "${key}" = Uid: ]; then uid="${real}"; break; fi
+        done 2> /dev/null < "/proc/${pid}/status"
+        [ "${uid}" = 0 ] || continue
+        if [ "${comm}" = apache2 ]; then
+            printf 'apache2'
+            return 0
+        fi
+        if [ -z "${first_pid}" ] || [ "${pid}" -lt "${first_pid}" ]; then
+            first_pid="${pid}"
+            first="${comm}"
+        fi
+    done
+    printf '%s' "${first}"
 }
 
 # sc_restore_marker_there: prints the path of a restore marker that is there (the marker, or its earlier name
@@ -312,11 +344,11 @@ sc_waiting_page() {
 
 # sc_busy_reason [MODE]: prints why SuiteCRM must not be touched now, or nothing.
 #   no MODE      every reason counts
-#   restore-ok   for restore.sh: a restore marker is no reason, and PID 1 need not be Apache when a marker is
+#   restore-ok   for restore.sh: a restore marker is no reason, and Apache need not serve when a marker is
 #                there or the image says that it is waiting for a person. So a restore that was cut off can
 #                be finished in a container that waits for it. A container that is still starting stays a
 #                reason: its start-up may be about to install or upgrade
-#   read-ok      for backup.sh --list: neither a restore marker nor PID 1 is a reason
+#   read-ok      for backup.sh --list: neither a restore marker nor Apache's absence is a reason
 sc_busy_reason() {
     local mode="${1:-}" stamp phase pid1 marker holder page
     stamp="$(sc_install_stamp)"
@@ -362,13 +394,13 @@ sc_busy_reason() {
         if [ "${mode}" = restore-ok ] && { [ -n "${marker}" ] || [ "${page}" = attention ]; }; then return 0; fi
         case "${page}" in
             attention)
-                echo "SuiteCRM's container is waiting (PID 1 is ${pid1:-unknown}, not Apache): the image found a site that it must not start, and a person has to look at it. upgrade-state.sh says what it found."
+                echo "SuiteCRM's container is waiting (it runs ${pid1:-its start-up}, not Apache): the image found a site that it must not start, and a person has to look at it. upgrade-state.sh says what it found."
                 ;;
             restoring)
-                echo "SuiteCRM's container is going on with its start after a restore (PID 1 is ${pid1:-unknown}, not Apache; the restore's marker is gone and the image has not seen that yet). Wait a minute; upgrade-state.sh shows the state."
+                echo "SuiteCRM's container is going on with its start after a restore (it runs ${pid1:-its start-up}, not Apache; the restore's marker is gone and the image has not seen that yet). Wait a minute; upgrade-state.sh shows the state."
                 ;;
             *)
-                echo "SuiteCRM's container is still starting, or waiting (PID 1 is ${pid1:-unknown}, not Apache): upgrade-state.sh says which."
+                echo "SuiteCRM's container is still starting, or waiting (it runs ${pid1:-its start-up}, not Apache): upgrade-state.sh says which."
                 ;;
         esac
         return 0

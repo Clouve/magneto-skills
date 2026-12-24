@@ -9,6 +9,16 @@
 # the results, prints each journal's status, and exits non-zero if any are corrupted.
 set -euo pipefail
 
+usage="Usage: check-hash-integrity.sh [db]    (the default is ODOO_DB_NAME)"
+if [ "$#" -eq 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+  echo "${usage}"
+  exit 0
+fi
+if [ "$#" -gt 1 ] || [[ "${1:-}" = -* ]]; then
+  echo "[odoo/hash-check] wrong arguments; nothing was checked. ${usage}" >&2
+  exit 64
+fi
+
 : "${CLOUVE_OPS_PASSWORD:=$(clv-secret CLOUVE_OPS_PASSWORD)}"
 
 DB="${1:-${ODOO_DB_NAME:?set ODOO_DB_NAME or pass the db as arg 1}}"

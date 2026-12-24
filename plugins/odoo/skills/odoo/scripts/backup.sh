@@ -22,7 +22,18 @@
 # fails leaves no file behind, so nothing that looks like a backup is wrong.
 set -euo pipefail
 
-DB="${1:?usage: backup.sh <db> [out.zip]}"
+usage="Usage: backup.sh <db> [out.zip]"
+if [ "$#" -eq 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+  echo "${usage}"
+  exit 0
+fi
+# A word that starts with "-" is no database and no output path: --help must not be backed up.
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ -z "$1" ] || [[ "$1" = -* || "${2:-}" = -* ]]; then
+  echo "[odoo/backup] wrong arguments; no backup taken. ${usage}" >&2
+  exit 64
+fi
+
+DB="$1"
 CONF="${ODOO_RC:-/etc/odoo/odoo.conf}"
 
 if [ ! -r "${CONF}" ]; then

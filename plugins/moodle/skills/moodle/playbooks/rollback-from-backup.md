@@ -44,9 +44,10 @@ MYSQL_PWD="${MOODLE_DB_PASSWORD:-$(clv-secret MOODLE_DB_PASSWORD)}" mysqldump -h
 # dataroot — DON'T tar it if it's huge; just record what's there
 SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null clouve-ops@${MOODLE_HOST} 'sudo du -sh /var/moodledata/*' > "$out/dataroot-listing.txt"
 
-# The login page's HTTP status. Apache's error log is the container's own output, which nothing in the pod can
-# read (reference/shell-access.md, "The Apache error log").
-curl -s -o /dev/null -w '%{http_code}\n' -H "Host: ${MOODLE_URL#*://}" "http://${MOODLE_HOST}/login/index.php" > "$out/login-page-status.txt"
+# The login page's HTTP status and headers. Apache's error log is the container's own output, which nothing in the
+# pod can read (reference/shell-access.md, "The Apache error log"). X-Clouve-Standin: moodle among the headers means a
+# stand-in answered, not Moodle: the site is stopped for Clouve support, and scripts/verify-health.sh reads its note.
+curl -s -o /dev/null -D "$out/login-page-headers.txt" -w '%{http_code}\n' -H "Host: ${MOODLE_URL#*://}" "http://${MOODLE_HOST}/login/index.php" > "$out/login-page-status.txt"
 
 ls -la "$out"
 ```

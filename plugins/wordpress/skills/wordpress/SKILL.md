@@ -2,7 +2,7 @@
 name: wordpress
 description: Safely operate a WordPress site deployed on Clouve — backups and restores, plugin and theme management, core updates, site URL changes, wp-cron, hardening, and diagnosing WSODs / 500s / lost admin access, over the channels the pod actually provides. Use when the user is running a WordPress instance, mentions "WordPress", `wp-config.php`, `wp_*` tables, `wp-content/`, `wp-admin`, permalinks / `.htaccess`, the white screen of death, or `wp` CLI commands. Do not use for generic PHP/Apache/MySQL questions that are not tied to a WordPress instance.
 type: devops
-version: 0.1.12
+version: 0.1.13
 authoredAgainst: wordpress v6.9.0
 ---
 
@@ -32,7 +32,7 @@ Use this skill when the user is working with a WordPress deployment on Clouve, w
 7. **Prefer wp-cli when you have it; know the SQL/HTTP fallback when you don't.** Playbooks in this skill give both variants where a fallback exists, and say so plainly when it doesn't (some operations genuinely need a file channel — do not improvise one through the database).
 8. **Treat content tables as crown jewels.** Never bulk-edit `wp_posts`, `wp_postmeta`, `wp_users`, `wp_comments`, or any WooCommerce table directly. The never-touch list and the safe-to-touch list are in [reference/data-model.md](reference/data-model.md).
 9. **Plugins and themes are arbitrary PHP** with full database access and filesystem write. Never install from an untrusted source; install via `/wp-admin` or wp-cli, never by SQL. Vet first per [playbooks/install-plugin.md](playbooks/install-plugin.md).
-10. **Never change the table prefix on a live install.** The Clouve-packaged entrypoint detects "already installed" by probing the hardcoded `wp_options` table — a different `WORDPRESS_TABLE_PREFIX` makes every boot think the site is fresh and run a second install into the same database.
+10. **Never change the table prefix on a live install.** The Clouve-packaged entrypoint detects "already installed" by reading the `${WORDPRESS_TABLE_PREFIX}options` table: from 5.0.3 a changed prefix finds none on a volume that holds a site, so the start stops for support, and under 5.0.2 (a hardcoded `wp_options` probe) a different prefix made every boot think the site was fresh and run a second install into the same database.
 11. **Capacity is platform-managed and paid.** Never patch container CPU/memory or volume sizes, even when a resource ceiling is the diagnosis — surface the finding and route the user to their Clouve plan instead.
 12. **Never expose the AI Assistant's access key.** Clouve manages it, one key per deployment. It is in the environment as `MAGNETO_AGENT_LLM_KEY` and in your session as `ANTHROPIC_AUTH_TOKEN`. Never print it, never copy it to another path, never send it anywhere. Clouve rotates it; you never replace it.
 13. **Clouve doesn't see the inside of this container.** If you can't diagnose something, surface enough detail in chat that the user can file a support ticket — do not "fix it quietly."
@@ -54,8 +54,8 @@ The packaged image's boot sequence is not the stock one. Full detail in [referen
 - **`siteurl`/`home` are re-asserted from `WORDPRESS_SITE_URL` every boot** (then `wp rewrite flush --hard`). Only those two options — embedded content URLs still need a deliberate `wp search-replace`. Never fight the reconciler; domain changes go through the platform.
 - **`WP_DEBUG_DISPLAY` is forced off every boot.** Turn debugging on via `WP_DEBUG` + `WP_DEBUG_LOG`, with the log sent to `/tmp/wp-debug.log` (`wp-content/debug.log` can be fetched by anyone), instead of expecting display output to persist — but note that enabling those is a `wp-config.php` change, **[shell-only — probe first]**, under the wp-config gate (see [reference/configuration.md](reference/configuration.md)); without a shell (Shape B, or a failed probe), diagnose from DB/HTTP evidence per [playbooks/diagnose-500.md](playbooks/diagnose-500.md).
 - **`wp-content/uploads` is `chown -R www-data` + `chmod -R 755` every boot** — nothing else in `wp-content` is. Root-owned files left by `--allow-root` wp-cli operations elsewhere persist and break updates later; run wp-cli as `www-data`, as `wp.sh` does, and chown after any run as root.
-- **Install detection probes the hardcoded `wp_options` table** (ignores `WORDPRESS_TABLE_PREFIX` — principle 10).
-- **The boot script runs `set +e`** — a half-failed install still `exec`s Apache. A "running" pod does not mean a healthy install; verify with [scripts/verify-health.sh](scripts/verify-health.sh), not liveness alone.
+- **Install detection reads `${WORDPRESS_TABLE_PREFIX}options` and root's record in `/var/www/html/.clouve-state/`** (from 5.0.3; 5.0.2 probed a hardcoded `wp_options`). A prefix changed on a live site makes the start stop for support (principle 10).
+- **A failed first install ends the start before Apache, and a start that can't trust what it finds stops.** A stopped start keeps the pod Running behind a stand-in page (`X-Clouve-Standin: wordpress`), and `sudo cat /var/www/html/.clouve-state/needs-attention` (over `clouve-ops`) gives the reason: tell the owner, and never remove the note or `.clouve-state/installed`. A "running" pod does not mean a healthy install; verify with [scripts/verify-health.sh](scripts/verify-health.sh), which says when the site is stopped or still being set up, not liveness alone.
 - **There is no system cron in either image.** `wp-cron.php` fires on HTTP traffic only (the packaged healthcheck's 10s probe keeps it warm-ish). Missed schedules on a quiet site are expected, not a bug. See [reference/cron-and-tasks.md](reference/cron-and-tasks.md).
 
 ## Pointers into the deeper docs

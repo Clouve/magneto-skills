@@ -32,7 +32,7 @@ It works at any time, during an upgrade and in a container that waits too, and o
 ```text
 SuiteCRM version on the volume: 8.10.2
 SuiteCRM version in the image: 8.10.2
-Start-up: finished (PID 1 is Apache).
+Start-up: finished (Apache is serving).
 Upgrade: No upgrade is under way.
 Scheduler: not held.
 Backups kept by upgrades: none.
@@ -44,7 +44,7 @@ And this is what it printed in a test with the state an upgrade from 8.9.1 leave
 ```text
 SuiteCRM version on the volume: 8.10.2
 SuiteCRM version in the image: 8.10.2
-Start-up: finished (PID 1 is Apache).
+Start-up: finished (Apache is serving).
 Upgrade: No upgrade is under way.
 Scheduler: held (the image's scheduler setting is off, as on an install that existed before this image). No scheduled job runs until it is released: scheduler.sh release shows what would start, and lets it go with --yes-release after the user's yes.
 Backups kept by upgrades:
@@ -59,9 +59,9 @@ A line appears only when it has something to say. The whole set:
 | Line | What to do with it |
 |---|---|
 | `SuiteCRM version on the volume`, `SuiteCRM version in the image` | The version that runs, and the version the image brings. When the image's is newer and the start-up has finished, the image did not start the upgrade, and the `Upgrade:` line says why |
-| `Start-up: finished (PID 1 is Apache).` | The start-up is done |
+| `Start-up: finished (Apache is serving).` | The start-up is done |
 | `Start-up: still running` | The image is installing or upgrading. Wait, and run it again |
-| `Start-up: the container is waiting: a restore was cut off (run the restore again)` | PID 1 is not Apache and the stand-in page answers. Run the restore again ([playbooks/restore-from-backup.md](../playbooks/restore-from-backup.md)) |
+| `Start-up: the container is waiting: a restore was cut off (run the restore again)` | Apache isn't serving and the stand-in page answers. Run the restore again ([playbooks/restore-from-backup.md](../playbooks/restore-from-backup.md)) |
 | `Start-up: the container is waiting: the image found a site that it must not start as it is` | The way out is Clouve support. Pass on this report and the one of `verify-health.sh`, and leave the state folder and every backup as they are |
 | `Start-up: waiting or still starting` | A start takes a few minutes: the image waits up to five minutes for the database. If the line stays, tell the user and Clouve support |
 | `State folder: ...` | `tmp/clouve-backup` is not a folder of root's, so nothing in it was read, or the image moved such a folder aside to `tmp/clouve-backup.untrusted-<UTC time>`. Putting either right is a step for Clouve support. Change nothing in it |
@@ -136,7 +136,7 @@ These came through an upgrade from 8.9.1 to 8.10.2 in a test:
 | Files | Attachments in `public/legacy/upload/`, and the media folders under their new names |
 | Settings | `config_override.php` and `.env.local` unchanged. `config.php` is kept and gains new entries |
 | Outgoing email | The system account and its stored password, since the key file is under `custom/` |
-| The Customer Kit's link | The OAuth2 client and the key pair. The password sign-in still returned a token |
+| The Customer Kit's link | The OAuth2 clients and the key pair. The start after the upgrade sets up the link's user, role, client and hooks as at every start |
 | Add-ons | `extensions/`, and module folders that are not SuiteCRM's own |
 
 What does not survive:

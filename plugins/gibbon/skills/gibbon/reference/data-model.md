@@ -85,7 +85,7 @@ These tables can be inspected, pruned, or even rebuilt in recovery scenarios. St
   - `scope='System', name='enableImpersonation'` — added in v30.0.00, gated in `config.php`
 
 ### Notifications (transient)
-- `gibbonNotification` — in-app notifications; pruned automatically by the `userAdmin_removeStaleNotifications` cron task
+- `gibbonNotification` — in-app notifications. The task `userAdmin_removeStaleNotifications` deletes those older than 3 months, unread ones too, once the school has said yes to it ([../playbooks/scheduled-tasks.md](../playbooks/scheduled-tasks.md))
 
 ### Modules / RBAC (careful)
 - **`gibbonModule`** — inserting/deleting rows is how modules are installed/uninstalled. Use the UI, not SQL.

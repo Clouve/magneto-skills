@@ -4,8 +4,9 @@
 # Both Odoo images now run tini as PID 1. In the Odoo container, tini runs the entrypoint, which ends by exec'ing
 # Odoo, so Odoo is tini's child. tini reaps finished processes (while Odoo was PID 1, every clouve-ops SSH session
 # left a zombie behind) and passes signals on to Odoo, SIGHUP included. The skill said "Odoo is PID 1" in five places.
-# The restart command stays `grep -q odoo /proc/1/cmdline && sudo kill -HUP 1`: tini's command line has "odoo" in it
-# too, and a container on an older image still runs Odoo itself as PID 1.
+# A container on an older image still runs Odoo itself as PID 1. From 5.0.3 tini's child can also be the start script,
+# waiting for Clouve support or installing, and a SIGHUP then ends it (D503-1346), so scripts/restart.sh looks for Odoo
+# itself as PID 1 or its child.
 #
 # Neither image holds SSH host keys now. Each container makes its own when it starts, so a key saved from one start
 # is wrong after the next. The skill told the assistant to pass `-o StrictHostKeyChecking=accept-new` on its "first
@@ -18,12 +19,10 @@
 # prose included, goes through tests/lib/ssh-host-key-check.py: its -o options, written on the same line, go through
 # the real `ssh -G -F /dev/null`. That prints the settings ssh would use on an agent without the sibling SSH settings,
 # without connecting, and they must be `userknownhostsfile /dev/null` and `stricthostkeychecking accept-new`. Every
-# SIGHUP the skill sends (`kill -HUP`, `kill -s HUP`, `kill -SIGHUP`, `kill -1`) has to be the whole restart command,
-# quoted (in single quotes in a code block or script, in backticks in prose):
-#   grep -q <name> /proc/1/cmdline && sudo kill -HUP 1
-# Its grep then runs against a file standing in for /proc/1/cmdline. It must match when PID 1 is tini running Odoo's
-# entrypoint or Odoo itself, and not when PID 1 is tini running PostgreSQL. SKILL.md, reference/stack-and-runtime.md
-# and playbooks/install-or-upgrade-module.md each give the command. The test never runs a kill.
+# SIGHUP the skill sends (`kill -HUP`, `kill -s HUP`, `kill -SIGHUP`, `kill -1`) has to be scripts/restart.sh's one line.
+# Its remote command runs here in sh on a fake /proc, pgrep and sudo, and must signal only a running Odoo. SKILL.md,
+# reference/stack-and-runtime.md, playbooks/install-or-upgrade-module.md and playbooks/harden-db-manager.md each give
+# the script. The test never runs a kill.
 #
 # Odoo images built before 2026-11-03 put the database password on Odoo's command line (their entrypoint passed
 # --db_password), and the assistant can meet one, so the skill never gives a command that prints a process's
@@ -120,61 +119,57 @@ fi
 # --- The restart command ----------------------------------------------------------------
 
 restarts="$(python3 -I - "$ROOT" "$work" <<'PY'
-import pathlib, re, subprocess, sys
+import os, pathlib, re, subprocess, sys
 
 root, work = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 skill = root / "plugins" / "odoo" / "skills" / "odoo"
-# The command is quoted: in single quotes inside a code block or a script, in backticks in prose.
-quoted = {"code": re.compile(r"'([^']*)'"), "prose": re.compile(r"`([^`]*)`")}
-shape = re.compile(r"grep -q ([A-Za-z0-9_.][A-Za-z0-9_.-]*) /proc/1/cmdline && sudo kill -HUP 1")
 # Any way of sending SIGHUP with kill or pkill: -HUP, -SIGHUP, -s HUP, -s SIGHUP, -1.
 hup = re.compile(r"kill\s+(?:-s\s*)?-?(?:SIG)?HUP\b|kill\s+-1\b")
-
-# PID 1's command line in each container, as /proc/1/cmdline holds it (a NUL after each argument), and whether the
-# restart command must signal it. The test runs only the command's grep, never a kill.
-pid1 = [
-    ("tini running Odoo's entrypoint", b"/usr/bin/tini\0--\0/clouve/odoo/installer/entrypoint.sh\0odoo\0", True),
-    ("Odoo itself (older images)", b"/usr/bin/python3\0/usr/bin/odoo\0-c\0/etc/odoo/odoo.conf\0", True),
-    ("tini running PostgreSQL", b"/usr/bin/tini\0--\0/usr/local/bin/clouve-entrypoint.sh\0postgres\0", False),
+tini, entry = b"/usr/bin/tini\0--\0/clouve/odoo/installer/entrypoint.sh\0odoo\0", b"/bin/bash\0/clouve/odoo/installer/entrypoint.sh\0odoo\0"
+odoo = b"/usr/bin/python3\0/usr/bin/odoo\0-c\0/etc/odoo/odoo.conf\0"
+# PID 1's and its child's command lines, and whether restart.sh must signal
+cases = [
+    ("tini with Odoo as its child", tini, odoo, True),
+    ("Odoo itself (older images, no tini)", odoo, b"sshd\0", True),
+    ("tini with the start script as its child: a stopped start or a first install", tini, entry, False),
+    ("tini running PostgreSQL", b"/usr/bin/tini\0--\0/usr/local/bin/clouve-entrypoint.sh\0postgres\0", b"postgres\0", False),
 ]
-cmdline = work / "cmdline"
-
-found = set()
+sent = []
 for path in sorted(p for p in skill.rglob("*") if p.is_file() and p.suffix in (".md", ".sh")):
-    rel = path.relative_to(skill)
-    fence = False
     for n, line in enumerate(path.read_text().splitlines(), 1):
-        if path.suffix == ".md" and line.lstrip().startswith("```"):
-            fence = not fence
-            continue
-        if not hup.search(line):
-            continue
-        context = "code" if fence or path.suffix == ".sh" else "prose"
-        spans = [s for s in quoted[context].findall(line) if hup.search(s)]
-        if not spans:
-            print(f"bad {rel}:{n}: a SIGHUP outside a quoted restart command")
-        for cmd in spans:
-            found.add(str(rel))
-            m = shape.fullmatch(cmd.strip())
-            if not m:
-                print(f"bad {rel}:{n}: {cmd.strip()}: not grep -q <name> /proc/1/cmdline && sudo kill -HUP 1")
-                continue
-            wrong = []
-            for label, content, sends in pid1:
-                cmdline.write_bytes(content)
-                signals = subprocess.run(["grep", "-q", m.group(1), str(cmdline)], timeout=10).returncode == 0
-                if signals != sends:
-                    wrong.append(f"PID 1 is {label}: it {'signals' if signals else 'skips'} it")
-            if wrong:
-                print(f"bad {rel}:{n}: {cmd.strip()}: " + "; ".join(wrong))
-            else:
-                print(f"ok {rel}:{n}")
-for rel in ("SKILL.md", "reference/stack-and-runtime.md", "playbooks/install-or-upgrade-module.md"):
-    if rel not in found:
-        print(f"bad {rel}: gives no restart command")
+        if hup.search(line):
+            sent.append((str(path.relative_to(skill)), n, line))
+for rel, n, line in sent:
+    if rel != "scripts/restart.sh":
+        print(f"bad {rel}:{n}: a SIGHUP outside scripts/restart.sh")
+mine = [line for rel, n, line in sent if rel == "scripts/restart.sh"]
+if len(mine) != 1:
+    print(f"bad scripts/restart.sh: {len(mine)} lines send a SIGHUP, not 1")
+else:
+    cmd = mine[0].strip().split("'")[1]
+    fake = work / "restart"
+    (fake / "bin").mkdir(parents=True)
+    for d in ("1", "8"):
+        (fake / "proc" / d).mkdir(parents=True)
+    (fake / "bin" / "pgrep").write_text("#!/bin/sh\necho 8\n")
+    (fake / "bin" / "sudo").write_text(f"#!/bin/sh\necho \"$*\" >> {fake}/sent\n")
+    for b in ("pgrep", "sudo"):
+        (fake / "bin" / b).chmod(0o755)
+    for label, one, child, signals in cases:
+        (fake / "proc/1/cmdline").write_bytes(one)
+        (fake / "proc/8/cmdline").write_bytes(child)
+        (fake / "sent").write_text("")
+        rc = subprocess.run(["sh", "-c", cmd.replace("/proc/", f"{fake}/proc/")], timeout=10,
+                            env={"PATH": f"{fake}/bin:{os.environ['PATH']}"}).returncode
+        got = (rc, (fake / "sent").read_text())
+        want = (0, "-n kill -HUP 1\n") if signals else (3, "")
+        print("ok restart.sh" if got == want else f"bad scripts/restart.sh: PID 1 is {label}: {got}, not {want}")
+for rel in ("SKILL.md", "reference/stack-and-runtime.md", "playbooks/install-or-upgrade-module.md", "playbooks/harden-db-manager.md"):
+    if "bash /clouve/skills/odoo/plugin/skills/odoo/scripts/restart.sh" not in (skill / rel).read_text():
+        print(f"bad {rel}: doesn't give restart.sh")
 PY
 )"
-report "every restart command checks PID 1 first: it signals Odoo on the tini image and the older one, never PostgreSQL" \
+report "only scripts/restart.sh sends a SIGHUP, and only to a running Odoo: on the tini image and the older one, never to a waiting start or PostgreSQL (D503-1346)" \
   "$restarts"
 
 # --- SSH host keys ----------------------------------------------------------------------
@@ -260,7 +255,7 @@ harden="$SKILL_DIR/playbooks/harden-db-manager.md"
 missing=""
 for want in "sudo sed -i 's/^list_db = False\$/list_db = True/' /etc/odoo/odoo.conf" \
             "sudo sed -i 's/^list_db = True\$/list_db = False/' /etc/odoo/odoo.conf" \
-            "grep -q odoo /proc/1/cmdline && sudo kill -HUP 1" \
+            "scripts/restart.sh" \
             "/web/database/list" \
             "--data-urlencode master_pwd@-"; do
   grep -qF -- "$want" "$harden" || missing="${missing}       ${want}"$'\n'
@@ -297,6 +292,40 @@ for path in sorted((skill / "playbooks").glob("*.md")):
 PY2
 )"
 report "every odoo db load or duplicate in a playbook neutralizes (-n) or loads into \${ODOO_DB_NAME}" "$copies"
+
+# Odoo's start can be waiting for support, with a stand-in that answers for it. So a playbook that runs module work, a
+# database load or copy, or an odoo shell names the health check before its first such command (D503-1395). And no
+# code block runs the check and then a change: an assistant runs a block whole, and the change would follow a check
+# that said no.
+health="$(python3 -I - "$SKILL_DIR" <<'PY3'
+import pathlib, re, sys
+skill = pathlib.Path(sys.argv[1])
+work = re.compile(r"\bodoo\b(?!-)[^|#]*?\s(-i|-u|--init|--update)\s|\bodoo module (install|upgrade|uninstall)\b|\bodoo db (load|duplicate|drop|rename)\b|\bodoo shell\b")
+change = re.compile(r"\bsudo\b|\bpsql\b|\bodoo (module|db|shell)\b|scripts/(?!verify-health)[a-z-]+\.sh")
+seen = 0
+for path in sorted((skill / "playbooks").glob("*.md")):
+    fence, first, check, block = False, 0, 0, 0
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            fence, block = not fence, 0
+            continue
+        if fence and not line.lstrip().startswith("#"):
+            if block and change.search(line):
+                print("bad playbooks/%s:%d: a change in the check's own block" % (path.name, n))
+                block = 0
+            if work.search(line) and not first:
+                first = n
+        if "scripts/verify-health.sh" in line:
+            check = check or n
+            block = n if fence else 0
+    if first:
+        seen += 1
+        print(("ok " if check and check < first else "bad ") + "playbooks/%s:%d: odoo work, the health check at line %s" % (path.name, first, check or "none"))
+if seen < 4:
+    print("bad only %d playbooks with odoo work were found" % seen)
+PY3
+)"
+report "every playbook that runs odoo work checks Odoo's health first, in a block of its own" "$health"
 
 rc="$SKILL_DIR/playbooks/restore-and-clone.md"
 missing=""

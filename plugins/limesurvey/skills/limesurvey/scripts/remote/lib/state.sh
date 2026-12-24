@@ -13,7 +13,7 @@
 # start.
 #
 # What it reads, all under /var/www/html/clouve:
-#   install-in-progress             the image's stamp while a first install runs
+#   install-in-progress             the image's stamp while a first install runs, or after one was cut off
 #   upgrade-<from>-to-<to>/state    the image's upgrade state: NAME=value lines. phase is backup, upgrade or restore
 #                                   while the upgrade is under way, failed when it was undone and the old version
 #                                   runs, and done (or no file) when it is over. step names the step within the

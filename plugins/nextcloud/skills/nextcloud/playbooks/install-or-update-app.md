@@ -72,7 +72,7 @@ When the `exit:` line starts with 6, 7 or 28, the agent can't reach the store ([
 Two kinds of app skip the review of step 3:
 
 - The 57 apps that ship with Nextcloud 35.0.2, listed under `shippedApps` in its `core/shipped.json` ([shipped.json:2-60](https://github.com/nextcloud/server/blob/v35.0.2/core/shipped.json#L2-L60)). They come with the image, in `/var/www/html/apps/`, so check 2 always finds them, and step 5 turns one on with `app:enable`, with no download.
-- Calendar, Contacts and Team folders (`calendar`, `contacts` and `groupfolders`), the three apps that the image itself installs from the store at its first start ([lib.sh:659-664](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh#L659-L664)).
+- Calendar, Contacts and Team folders (`calendar`, `contacts` and `groupfolders`), the three apps that the image itself installs from the store at its first start ([lib.sh, `nc_first_install_steps`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)).
 
 This shows whether Nextcloud counts the app as shipped. A version under either key means that it does, and `null` twice means that it doesn't ([ListApps.php:53-75](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/App/ListApps.php#L53-L75)):
 
@@ -124,7 +124,7 @@ For an app from outside the store (step 6), download the archive from the addres
 rm -rf -- /tmp/app-review && mkdir -m 700 /tmp/app-review && curl --proto '=https' --proto-redir '=https' -fsSL --max-time 300 -o /tmp/app-review/release.tar.gz '<download URL>'; echo "exit: $?"
 ```
 
-Its exit codes and its timeout are those of the download from the store. A copy from disk and an archive from outside the store have no store signature to check, and nothing downloads them again: what you review is what runs.
+Give this call the 10-minute timeout too. Its exit codes are those of the download from the store. A copy from disk and an archive from outside the store have no store signature to check, and nothing downloads them again: what you review is what runs.
 
 Check what the archive holds before you unpack it:
 

@@ -7,7 +7,7 @@
  * scheduler were released. It changes nothing.
  *
  * Usage: scheduler.php status HOLD_FILE(yes|no|unknown) [SETTING(on|off|none|unknown) [ALSO]] | queued |
- *        queued-text before|now | migrations
+ *        queued-text before|now | migrations | last-run | wait-pass BEFORE SECONDS
  *
  *   status       one JSON document. HOLD_FILE is what remote/admin.sh says about the image's hold file
  *                (tmp/clouve-backup/scheduler-held): there, not there, or unknown because the state folder is
@@ -21,6 +21,11 @@
  *   queued-text  the same as plain lines, for scheduler.sh release: "before" a release (what it would start),
  *                or "now" (what starts).
  *   migrations   one JSON document: the Manual Migration Tasks by status ({} when there are none).
+ *   last-run     the newest last run of a scheduled job (MAX(last_run), UTC), or "none". scheduler.sh reads it
+ *                just before a release.
+ *   wait-pass    waits up to SECONDS (1 to 90; scheduler.sh asks for 75, D503-918) for the newest last run to differ from BEFORE (what last-run
+ *                printed), which is the first pass of a scheduler that was held. Prints first_pass=<UTC time>,
+ *                or first_pass=none when no pass came in that time.
  *
  * Exit codes: 0 done; 64 usage.
  */
@@ -218,6 +223,36 @@ switch ($action) {
 
     case 'migrations':
         sc_done(sc_migrations());
+
+    case 'last-run':
+        $last = $db->getOne("SELECT MAX(last_run) FROM schedulers WHERE deleted = 0");
+        sc_flush_noise();
+        echo (is_string($last) && $last !== '' ? $last : 'none'), "\n";
+        exit(0);
+
+    case 'wait-pass':
+        $before = (string) ($argv[2] ?? '');
+        $seconds = (int) ($argv[3] ?? 0);
+        if (!preg_match('/^(none|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$/', $before) || $seconds < 1 || $seconds > 90) {
+            sc_fail(64, 'wait-pass needs what last-run printed and 1 to 90 seconds');
+        }
+        $end = microtime(true) + $seconds;
+        $first = 'none';
+        while (true) {
+            $last = $db->getOne("SELECT MAX(last_run) FROM schedulers WHERE deleted = 0");
+            $last = is_string($last) && $last !== '' ? $last : 'none';
+            if ($last !== $before) {
+                $first = $last;
+                break;
+            }
+            if (microtime(true) >= $end) {
+                break;
+            }
+            sleep(1);
+        }
+        sc_flush_noise();
+        echo 'first_pass=', $first, "\n";
+        exit(0);
 
     default:
         sc_fail(64, 'unknown action: ' . $action);

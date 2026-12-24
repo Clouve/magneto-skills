@@ -133,11 +133,10 @@ Gate. Say that the new account is an administrator from the start, with full con
 
 ## The main admin
 
-The main admin is the account made when SuiteCRM was installed: the login in `SUITECRM_ADMIN_USER`, or the user with id 1. Its password is the one the Clouve dashboard shows. The scripts protect it: it can't be deactivated, it can't lose its admin rights, and `temp-password.sh` won't reset it. There are three reasons.
+The main admin is the account made when SuiteCRM was installed: the login in `SUITECRM_ADMIN_USER`, or the user with id 1. Its password is the one the Clouve dashboard shows. The scripts protect it: it can't be deactivated, it can't lose its admin rights, and `temp-password.sh` won't reset it. There are two reasons.
 
 - The dashboard's password is the customer's known way back in.
 - The skill's own scripts act as this account. So "created by", "modified by" and the audit trail name the main admin for everything the assistant writes, and a record made without an owner belongs to it ([records.md](records.md)).
-- In the Customer Kit, LimeSurvey signs in to SuiteCRM as this account with that password. A change stops survey responses from arriving, with no error anyone sees ([customer-kit.md](customer-kit.md)).
 
 When the main admin is locked out, or someone changed its password, put the dashboard's password back. Without the flag the script changes nothing and says what it would do.
 
@@ -149,6 +148,10 @@ Gate. Say that the password goes back to the one on the Clouve dashboard, and th
 ```
 
 It also makes the account active and an admin again, and the output says what it was (`was_status`, `was_admin`). It works when the admin was deactivated and the password was changed as well. It does not end the sign-in throttle ([When someone can't sign in](#when-someone-cant-sign-in)), and its `note` says so. SuiteCRM asks for no new password afterwards. The user signs in with the password from the Clouve dashboard.
+
+## The Customer Kit's link user
+
+In the Customer Kit, SuiteCRM has one more user, `limesurvey-link` ("LimeSurvey link"), in the role "LimeSurvey link". LimeSurvey's plugin signs in as it to send survey responses in as leads and cases, and it may do nothing else. SuiteCRM's start makes the user and the role and puts them right at every start. The user is portal-only, so `users.sh list` leaves it out, it is in no Assigned to list, and nobody signs in to SuiteCRM's pages as it. `users.sh show limesurvey-link` reads it. `users.sh` and `temp-password.sh` refuse every change to it with exit 2, found by its login in any case or by its id, and no new user gets that login. `users.sh` won't change the role "LimeSurvey link" or who has it either. Leave the user and its role alone in SuiteCRM's own pages too ([customer-kit.md](customer-kit.md)).
 
 ## Roles
 
@@ -245,7 +248,7 @@ No script ends the throttle for one login. The counters are in SuiteCRM's cache.
 | 64 | Usage, a yes flag is missing (`--yes-send`, `--yes-admin`, `--yes-change`), or a level that does not go with the action | Usage, `--yes-reset` or `--yes-admin` is missing, or `--remove` of something that is not a password file | Usage, or no `--yes-reset` |
 | 65 | Bad input | | |
 | 1 | | A setting or tool is missing | A setting or the password is missing |
-| 2 | Refused (the main admin, an outside sign-in, no email set up), or SuiteCRM did not keep the change | SuiteCRM refused or did not confirm, or the reset was refused | SuiteCRM did not keep the password, or did not keep the account active and an admin |
+| 2 | Refused (the main admin, the Customer Kit's link, an outside sign-in, no email set up), or SuiteCRM did not keep the change | SuiteCRM refused or did not confirm, or the reset was refused (the main admin, the Customer Kit's link, an outside sign-in) | SuiteCRM did not keep the password, or did not keep the account active and an admin |
 | 3 | No such user, role, group or action | The file could not be written. Nothing was changed | The main admin could not be found |
 | 4 | It exists already | The user exists already (`--create`), or doesn't exist | |
 | 8 | Invited, but the email was not sent | | |

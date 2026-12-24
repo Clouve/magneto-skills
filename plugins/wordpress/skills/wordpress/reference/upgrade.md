@@ -31,6 +31,8 @@ curl -sS "http://${WORDPRESS_HOST}/feed/" | grep -o '<generator>[^<]*</generator
 #   404 on the pretty /feed/ path (Shape B) can mean plain permalinks, not a missing feed — fall back to:
 #   curl -sS "http://${WORDPRESS_HOST}/?feed=rss2" | grep -o '<generator>[^<]*</generator>'
 curl -sS "http://${WORDPRESS_HOST}/" | grep -io '<meta name="generator"[^>]*>'   # themes/security plugins often strip this
+# No generator anywhere can also mean a stand-in answers (Shape A): X-Clouve-Standin: wordpress on `curl -sI .../` means
+# WordPress isn't answering; see troubleshooting.md § When a stand-in answers.
 # readme.html carries the version too but is frequently blocked — don't rely on it.
 ```
 
