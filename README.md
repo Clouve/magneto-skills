@@ -16,14 +16,7 @@ Each skill is its own plugin under `plugins/<plugin-name>/`. The skill payload (
 
 ```
 /plugin marketplace add Clouve/magneto-skills
-/plugin install <plugin-name>@clouve
-```
-
-For example, to install the Gibbon skill:
-
-```
-/plugin marketplace add Clouve/magneto-skills
-/plugin install gibbon@clouve
+/plugin install <plugin-name>@clouve     # for example gibbon@clouve
 ```
 
 ## Plugins
@@ -42,34 +35,7 @@ For example, to install the Gibbon skill:
 
 ## On-disk layout
 
-```
-magneto-skills/
-├── .claude-plugin/
-│   └── marketplace.json          # marketplace catalog (every plugin listed here)
-├── plugins/
-│   ├── ai-studio/
-│   │   └── …                     # same shape as gibbon (also ships install.sh)
-│   ├── gibbon/
-│   │   ├── .claude-plugin/
-│   │   │   └── plugin.json       # plugin manifest
-│   │   ├── install.sh            # optional runtime install hook (apt deps)
-│   │   └── skills/
-│   │       └── gibbon/
-│   │           ├── SKILL.md      # Anthropic-style skill entry point
-│   │           ├── learnings.md
-│   │           ├── playbooks/
-│   │           ├── reference/
-│   │           └── scripts/
-│   ├── mern/
-│   │   └── …                     # same shape as gibbon, but no install.sh
-│   └── moodle/
-│       └── …                     # same shape as gibbon (also ships install.sh)
-├── CHANGELOG.md
-├── CLAUDE.md
-└── README.md
-```
-
-Each plugin currently ships a single skill at `plugins/<name>/skills/<name>/`. Multi-skill plugins are supported by the spec but not used here.
+`.claude-plugin/marketplace.json` lists every plugin. Each plugin has its manifest in `plugins/<name>/.claude-plugin/plugin.json`, an optional `install.sh`, and one skill in `plugins/<name>/skills/<name>/` (`SKILL.md`, `learnings.md`, `playbooks/`, `reference/`, `scripts/`). Claude Code supports several skills in a plugin; this repo doesn't use that. `CLAUDE.md` has the rules for changing or adding a plugin.
 
 ## Magneto Agent
 
