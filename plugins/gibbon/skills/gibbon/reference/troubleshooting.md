@@ -101,13 +101,17 @@ Compare to the `$version` in `/var/www/html/version.php`. If file > DB, a migrat
 SELECT value FROM gibbonSetting WHERE scope='System' AND name='absoluteURL';
 ```
 
-## 11. Integration views stale (Moodle integration only)
+## 11. Moodle shows last year's courses, or a Gibbon user can't sign in to it (Moodle integration only)
 
 **Symptoms.** Moodle's SSO login fails for Gibbon users. Course list in Moodle is last year's courses.
 
-**First check.** `SELECT * FROM information_schema.VIEWS WHERE TABLE_SCHEMA='gibbon' AND TABLE_NAME IN ('moodleUser', 'moodleCourse', 'moodleEnrolment');`. If the views exist but reference the previous school year, they're stale.
+**First check.** `SELECT * FROM information_schema.VIEWS WHERE TABLE_SCHEMA='gibbon' AND TABLE_NAME IN ('moodleUser', 'moodleCourse', 'moodleEnrolment');`. A missing view means Gibbon's half of the integration didn't run: read the start's log.
 
-**Fix.** The views are created once (sentinel: `clouve/installed/.moodle-integration-setup`). After a year rollover, refresh them: `CREATE OR REPLACE VIEW moodleCourse AS SELECT * FROM gibbonCourse WHERE gibbonSchoolYearID = (SELECT gibbonSchoolYearID FROM gibbonSchoolYear WHERE status='Current')`. Ask the user before replacing, and show the old vs. new definition.
+**Fix.** Don't replace the views. `moodleCourse` follows a new school year by itself, and Moodle reads columns of it by name. Look at these instead, in this order:
+
+1. **The year in Gibbon.** `SELECT name, status FROM gibbonSchoolYear ORDER BY sequenceNumber;`. The view has the courses of the year whose status is `Current`. If that is still last year, the admin changes it in Gibbon.
+2. **Moodle's syncs.** In the moodle container, `php admin/cli/scheduled_task.php --list` as `www-data` shows when `\auth_db\task\sync_users` (accounts) and `\enrol_database\task\sync_enrolments` (courses and enrollments) run next. That is a time, or `ASAP` for one that is due. `Task disabled` means that nothing runs by itself, and `Plugin disabled` that somebody switched External Database off in Moodle, which stops its sync. A person without a Moodle account goes through [add-a-user.md](../playbooks/add-a-user.md).
+3. **The course's short name.** `SHOW COLUMNS FROM moodleCourse LIKE 'moodleShortName';`. No row means a kit from before release 5.0.5. Moodle then makes no course for a class whose short name it already has from last year, and doesn't say so. Clouve support changes that on a running kit, so have the admin open a support ticket.
 
 ## 12. "Cannot write to config.php" during install
 
