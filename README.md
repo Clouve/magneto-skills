@@ -16,14 +16,7 @@ Each skill is its own plugin under `plugins/<plugin-name>/`. The skill payload (
 
 ```
 /plugin marketplace add Clouve/magneto-skills
-/plugin install <plugin-name>@clouve
-```
-
-For example, to install the Gibbon skill:
-
-```
-/plugin marketplace add Clouve/magneto-skills
-/plugin install gibbon@clouve
+/plugin install <plugin-name>@clouve     # for example gibbon@clouve
 ```
 
 ## Plugins
@@ -31,10 +24,10 @@ For example, to install the Gibbon skill:
 | Plugin | Category | Version | Description |
 | --- | --- | --- | --- |
 | `ai-studio` | DevOps | 0.2.7 | Operate the Clouve AI Studio workspace — an Ubuntu 26.04 LTS server pre-seeded with a running MERN starter — install software, write code, run supervised services, debug, and verify. |
-| `gibbon` | DevOps | 0.1.12 | Safely operate a Gibbon (gibbonedu) school-management install — upgrades, module installs, backups/restores, year rollover, hardening, diagnosing 500s. |
-| `limesurvey` | DevOps | 0.1.6 | Safely run a LimeSurvey 7 survey site on Clouve: draft surveys as inactive drafts, admin accounts and participant lists, invitations only after a yes, exports and summaries of responses, email, themes and plugins, backups and restores, health checks and troubleshooting. |
+| `gibbon` | DevOps | 0.1.13 | Safely operate a Gibbon (gibbonedu) school-management install — upgrades, module installs, backups/restores, year rollover, hardening, diagnosing 500s. |
+| `limesurvey` | DevOps | 0.1.7 | Safely run a LimeSurvey 7 survey site on Clouve: draft surveys as inactive drafts, admin accounts and participant lists, invitations only after a yes, exports and summaries of responses, email, themes and plugins, backups and restores, health checks and troubleshooting. |
 | `mern` | DevOps | 0.2.0 | Build, run, and operate MERN-stack apps (MongoDB, Express, React, Node) on a Debian/Ubuntu Linux system. |
-| `moodle` | DevOps | 0.1.15 | Safely operate a Moodle 5.3.x (or 5.2.x) LMS install — upgrades, plugin installs, cron, MUC purge, backups/restores, maintenance mode, hardening, diagnosing 500s. |
+| `moodle` | DevOps | 0.1.16 | Safely operate a Moodle 5.3.x (or 5.2.x) LMS install — upgrades, plugin installs, cron, MUC purge, backups/restores, maintenance mode, hardening, diagnosing 500s. |
 | `nextcloud` | DevOps | 0.1.5 | Safely run a Nextcloud 35 file sync and share server on Clouve: accounts and groups, Team folders, sharing, apps, email setup, backups and restores, health checks and troubleshooting. |
 | `odoo` | DevOps | 0.1.10 | Safely operate an Odoo 19.0 ERP install — module installs/upgrades, filestore-aware backups/restores, prod→staging neutralization, database-manager hardening, diagnosing module failures. |
 | `suitecrm` | DevOps | 0.1.5 | Safely run a SuiteCRM 8.10 CRM on Clouve for a small business's sales and support team: records, CSV imports, pipeline questions, users and roles, email checks, Module Loader packages, scheduled jobs, backups and restores, health checks and the state of an image upgrade. |
@@ -42,34 +35,7 @@ For example, to install the Gibbon skill:
 
 ## On-disk layout
 
-```
-magneto-skills/
-├── .claude-plugin/
-│   └── marketplace.json          # marketplace catalog (every plugin listed here)
-├── plugins/
-│   ├── ai-studio/
-│   │   └── …                     # same shape as gibbon (also ships install.sh)
-│   ├── gibbon/
-│   │   ├── .claude-plugin/
-│   │   │   └── plugin.json       # plugin manifest
-│   │   ├── install.sh            # optional runtime install hook (apt deps)
-│   │   └── skills/
-│   │       └── gibbon/
-│   │           ├── SKILL.md      # Anthropic-style skill entry point
-│   │           ├── learnings.md
-│   │           ├── playbooks/
-│   │           ├── reference/
-│   │           └── scripts/
-│   ├── mern/
-│   │   └── …                     # same shape as gibbon, but no install.sh
-│   └── moodle/
-│       └── …                     # same shape as gibbon (also ships install.sh)
-├── CHANGELOG.md
-├── CLAUDE.md
-└── README.md
-```
-
-Each plugin currently ships a single skill at `plugins/<name>/skills/<name>/`. Multi-skill plugins are supported by the spec but not used here.
+`.claude-plugin/marketplace.json` lists every plugin. Each plugin has its manifest in `plugins/<name>/.claude-plugin/plugin.json`, an optional `install.sh`, and one skill in `plugins/<name>/skills/<name>/` (`SKILL.md`, `learnings.md`, `playbooks/`, `reference/`, `scripts/`). Claude Code supports several skills in a plugin; this repo doesn't use that. `CLAUDE.md` has the rules for changing or adding a plugin.
 
 ## Magneto Agent
 
