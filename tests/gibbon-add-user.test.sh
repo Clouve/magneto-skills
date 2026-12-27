@@ -38,12 +38,31 @@
 #     /dev/urandom, "generate") or say what one is (re-review N4b);
 #   - the playbook says a SQL path is still to come.
 #
+# And, from release 5.0.5 (D505-10): Moodle's sync script prints a deprecation notice on every run and then syncs. In a
+# rehearsal the assistant read the notice as "it did nothing" and synced a second time. So this fails when the
+# playbook's Education Kit section or the moodle skill's line on the sync (reference/changes-in-5.3.md):
+#   - doesn't quote the notice in Moodle's own words, say that it is expected, and say that exit 0 means the sync ran;
+#   - doesn't rule out a second sync, by the script or the scheduled task;
+#   - doesn't say that on any other exit the sync didn't run or didn't finish, with two of the messages as examples.
+# Exit 0 doesn't mean that the new person has an account: the sync passes over a username that it can't use and says
+# nothing. So it also fails when the Education Kit section:
+#   - doesn't say to run the script once, or says anywhere to run it again;
+#   - says "done" before it has read the account's `auth` and `suspended` in Moodle, or doesn't say what each result means;
+#   - reads that account with a comparison that MySQL refuses on some of Moodle's collations (CONVERT ... USING);
+#   - doesn't look first whether Moodle's own scheduled sync is switched on, as it is in kits made from release 5.0.5 on
+#     (D505-60), where the script only refuses (exit 1); doesn't give the time of its next run, or that task as the way
+#     to have the account now; or has the task switched off. The task exits 0 when the plugin is off, so it says that too;
+#   - doesn't say, before the person is added, which characters Moodle takes in a username. A kit from before release
+#     5.0.5 hands a capital letter on and Moodle refuses it, a newer one gives it in lower case (D505-56), so the text has
+#     to be right on both.
+#
 # Run: bash tests/gibbon-add-user.test.sh
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 SKILL_DIR="$ROOT/plugins/gibbon/skills/gibbon"
 PLAYBOOK="$SKILL_DIR/playbooks/add-a-user.md"
+MOODLE_53="$ROOT/plugins/moodle/skills/moodle/reference/changes-in-5.3.md"
 
 FAILED=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
@@ -108,7 +127,7 @@ else
 fi
 
 mysql_lines="$(grep -nE '(^|[[:space:]])mysql[[:space:]]' "$PLAYBOOK" || true)"
-bad_pwd="$(grep -vF 'MYSQL_PWD="${GIBBON_DB_PASSWORD:-$(clv-secret GIBBON_DB_PASSWORD)}" mysql' <<< "$mysql_lines" | grep -E '^[0-9]+:[[:space:]]*(MYSQL_PWD|mysql)' || true)"
+bad_pwd="$(grep -vE 'MYSQL_PWD="\$\{(GIBBON|MOODLE)_DB_PASSWORD:-\$\(clv-secret \1_DB_PASSWORD\)\}" mysql -h "\$\1_DB_HOST"' <<< "$mysql_lines" | grep -E '^[0-9]+:[[:space:]]*(MYSQL_PWD|mysql)' || true)"
 argv_pwd="$(grep -nE 'mysql[^|]*[[:space:]](-p[^[:space:]]|--password)' "$PLAYBOOK" || true)"
 if [ -n "$mysql_lines" ] && [ -z "$bad_pwd" ] && [ -z "$argv_pwd" ]; then
   pass "each mysql command gets the password in MYSQL_PWD, in the two-part form"
@@ -169,6 +188,127 @@ if grep -qF 'Full' <<< "$kit" && grep -qiE 'parent' <<< "$kit" && grep -qiE 'Exp
 else
   fail "the Education Kit section says only Full students and staff get Moodle (parents never; Expected once Full)"
 fi
+
+# The sync script's notice, word for word as public/auth/db/cli/sync_users.php prints it (Moodle 5.2 and 5.3).
+NOTICE='[AUTH DB] The sync users cron has been deprecated. Please use the scheduled task instead.'
+# says_synced WHERE TEXT: TEXT tells the assistant what the notice means
+says_synced() {
+  if grep -qF -- "$NOTICE" <<< "$2" && grep -qiE 'notice is expected' <<< "$2" \
+    && grep -qiE 'exits 0,? the sync ran' <<< "$2"; then
+    pass "$1 quotes the sync's deprecation notice, and says it is expected and the sync ran"
+  else
+    fail "$1 quotes the sync's deprecation notice, and says it is expected and the sync ran"
+  fi
+  if grep -qiE "(don't run|second one, with)[^.]*scheduled task" <<< "$2"; then
+    pass "$1 rules out a second sync, by the scheduled task too"
+  else
+    fail "$1 rules out a second sync, by the scheduled task too"
+  fi
+  if grep -qiE "on any other exit the sync didn't run or didn't finish" <<< "$2" \
+    && grep -qE '"the cron execution has been aborted" \(exit 1\)' <<< "$2" \
+    && grep -qE '"auth_db plugin is disabled" \(exit 2\)' <<< "$2" && ! grep -qiE 'only when it says' <<< "$2"; then
+    pass "$1 says that any other exit means no full sync, with two messages as examples"
+  else
+    fail "$1 says that any other exit means no full sync, with two messages as examples"
+  fi
+}
+says_synced "the Education Kit section" "$kit"
+moodle_sync="$(grep -F 'sync_users.php' "$MOODLE_53" || true)"
+says_synced "the moodle skill's text on the sync" "$moodle_sync"
+if grep -qiE 'look for the account before you call it done' <<< "$moodle_sync"; then
+  pass "the moodle skill's text on the sync has the account looked up before \"done\""
+else
+  fail "the moodle skill's text on the sync has the account looked up before \"done\""
+fi
+if grep -qF "Moodle's own form clears \`create_password\`" <<< "$moodle_sync"; then
+  pass "the moodle skill's text names what the password form clears"
+else
+  fail "the moodle skill's text names what the password form clears"
+fi
+
+# check WHAT COMMAND...: pass when the command succeeds
+check() { local what="$1"; shift; if "$@"; then pass "the Education Kit section $what"; else fail "the Education Kit section $what"; fi; }
+in_kit() { grep -qE -- "$1" <<< "$kit"; }
+# The first line of the section that has TEXT, or nothing
+kit_line() { grep -nE -m1 -- "$1" <<< "$kit" | cut -d: -f1; }
+
+check "says to run the script once" in_kit 'Run the script once\.'
+# "Don't run it again" is the rule; any other "run ... again" or "sync again" breaks it.
+again="$(sed -E "s/[Dd]on't (run it|sync) again//g" <<< "$kit" | grep -oiE '(run|sync|start)[^.]{0,40} (again|a second time|once more)' || true)"
+no_again() { [ -z "$again" ] && in_kit "Don't run it again"; }
+check "never says to run the sync again" no_again
+
+LOOK="SELECT username, auth, suspended FROM mdl_user WHERE username = _utf8mb4 X'"
+# "Done" comes after the look-up, and only for the synced account that isn't suspended
+done_last() {
+  local look first
+  look="$(kit_line "$LOOK")"; first="$(kit_line "(it's|is) done")"
+  [ -n "$look" ] && [ -n "$first" ] && [ "$first" -gt "$look" ] \
+    && [ "$(grep -cE "(it's|is) done" <<< "$kit")" -eq 1 ] \
+    && grep -qE "^- \*\*\`auth\` is \`db\` and \`suspended\` is \`0\`:\*\*.*it's done" <<< "$kit"
+}
+check "looks the account up in Moodle, with its auth and suspended, before it says \"done\"" done_last
+check "says that exit 0 doesn't mean the person has an account" in_kit "Exit 0 doesn't mean that the new person has an account"
+no_convert() { ! grep -qE 'mdl_user.*CONVERT\(' <<< "$kit"; }
+check "reads the account in a way every collation of Moodle's takes" no_convert
+results() {
+  in_kit '^- \*\*`auth` is anything else:\*\*.*(another|different) username' \
+    && in_kit "^- \*\*\`auth\` is \`db\` and \`suspended\` is \`1\`:\*\*.*isn't in Gibbon's" \
+    && in_kit '^- \*\*No row:\*\*.*on some kits one capital letter is enough'
+}
+check "says what each other result means" results
+check "knows an account in lower case for a username with capitals" \
+  in_kit '^- \*\*`auth` is `db` and `suspended` is `0`:\*\*.*lower case here and have capitals in Gibbon'
+# The rule for the username is among the preconditions, so it is read before the form is filled in.
+before="$(awk '/^## / { on = /^## Preconditions/ } on' "$PLAYBOOK")"
+username_rule() {
+  grep -qF "In the Education Kit, use only lowercase letters, digits, \`-\`, \`_\`, \`.\` and \`@\` in a" <<< "$before" \
+    && grep -qF 'and on some kits a capital letter too' <<< "$before"
+}
+if username_rule; then pass "the preconditions name the characters Moodle takes in a username"; else
+  fail "the preconditions name the characters Moodle takes in a username"; fi
+looks_first() {
+  local list script; list="$(kit_line '^php admin/cli/scheduled_task.php --list$')"; script="$(kit_line 'sync_users\.php')"
+  [ -n "$list" ] && [ -n "$script" ] && [ "$list" -lt "$script" ]
+}
+check "looks whether Moodle runs the sync by itself, before it names the script" looks_first
+on="$(grep -E '^- \*\*A date and time:\*\*' <<< "$kit")"
+off="$(grep -E '^- \*\*`Task disabled`:\*\*' <<< "$kit")"
+task_on() {
+  grep -qF 'Tell the admin when.' <<< "$on" && ! grep -qF 'sync_users.php' <<< "$on" \
+    && grep -qF "with their go-ahead, run that task once now: \`php admin/cli/scheduled_task.php --execute='\\auth_db\\task\\sync_users'\`" <<< "$on" \
+    && grep -qF '"auth_db plugin is disabled", it did nothing, though it exits 0' <<< "$on"
+}
+check "with the sync on, gives the time, and runs the task itself only when the admin wants it sooner" task_on
+task_off() { grep -qF 'With their go-ahead' <<< "$off" && grep -qF 'public/auth/db/cli/sync_users.php' <<< "$off" && ! grep -qF -- '--execute' <<< "$off"; }
+check "with the sync off, runs the script with the admin's go-ahead" task_off
+due="$(grep -E '^- \*\*`ASAP`, inside an HTML tag:\*\*' <<< "$kit")"
+task_due() { grep -qF 'within about five minutes' <<< "$due" && grep -qF 'run nothing, and look the person up after that' <<< "$due" && ! grep -qE -- '--execute|sync_users\.php' <<< "$due"; }
+check "with the sync due (ASAP), waits for Moodle's cron and runs nothing" task_due
+gone="$(grep -E '^- \*\*`Plugin disabled`:\*\*' <<< "$kit")"
+plugin_off() {
+  grep -qF 'Run nothing, and tell the admin.' <<< "$gone" && grep -qF 'They can switch it on again under **Site administration > Plugins > Authentication > Manage authentication**' <<< "$gone" \
+    && ! grep -qE -- '--execute|sync_users\.php' <<< "$gone"
+}
+check "with External Database off (Plugin disabled), runs nothing and leaves it to the admin" plugin_off
+never_off() { ! grep -qiE 'switch(es)? (it|the task|the sync) off|--(disable|enable)' <<< "$kit" && grep -E 'has been aborted' <<< "$kit" | grep -qF 'Leave the script'; }
+check "never switches the scheduled sync off or on, and leaves the script when it refuses" never_off
+warns() { [ "$(kit_line 'also suspends the synced Moodle accounts')" -lt "$(kit_line 'Run the script once')" ] && in_kit '^As the task or as the script, the sync makes .*say that before you run it'; }
+check "says of both ways whom the sync suspends, before it is run" warns
+
+# What the kit's views look like is Clouve's: Moodle reads moodleShortName from moodleCourse (D505-60), so a page that has
+# the assistant make that view again without it would stop Moodle from making courses.
+TROUBLE="$SKILL_DIR/reference/troubleshooting.md"
+check "and the troubleshooting page says what the list can say" grep -qF 'That is a time, or `ASAP` for one that is due. `Task disabled` means that nothing runs by itself, and `Plugin disabled` that somebody switched External Database off' "$TROUBLE"
+no_views() { ! grep -rqiE 'CREATE (OR REPLACE )?VIEW' "$SKILL_DIR" --include='*.md'; }
+if no_views; then pass "no page of the skill has the assistant make one of the kit's views"; else fail "no page of the skill has the assistant make one of the kit's views"; fi
+last_year="$(awk "/^## 11\. / { on = 1; next } /^## / { on = 0 } on" "$TROUBLE")"
+says_year() {
+  grep -qF "Don't replace the views." <<< "$last_year" && grep -qF 'SELECT name, status FROM gibbonSchoolYear' <<< "$last_year" \
+    && grep -qF "SHOW COLUMNS FROM moodleCourse LIKE 'moodleShortName'" <<< "$last_year" && grep -qF 'support ticket' <<< "$last_year"
+}
+if says_year; then pass "troubleshooting.md looks at the year, the syncs and the short name when Moodle shows last year's courses"; else
+  fail "troubleshooting.md looks at the year, the syncs and the short name when Moodle shows last year's courses"; fi
 
 if grep -qiE "hasn't been done yet|ships only after" "$PLAYBOOK"; then
   fail "the playbook doesn't say a SQL path is still to come"
