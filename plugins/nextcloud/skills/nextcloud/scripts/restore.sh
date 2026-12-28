@@ -367,7 +367,7 @@ ver_cmp() {
 }
 
 # read_status: status_json = the JSON line of `occ status --output=json`, and status_error = what occ said when
-# there is none. Fails when there is none.
+# there is none, without the heading above an exception, which names no cause. Fails when there is none.
 read_status() {
     local text rc=0 line
     text=$(cd / && "${NC_OCC[@]}" status --output=json < /dev/null) || rc=$?
@@ -375,7 +375,7 @@ read_status() {
     while IFS= read -r line; do
         case ${line} in '{'*'}') status_json=${line} ;; esac
     done <<< "${text}"
-    status_error="exit ${rc}: $(first_line "${text}")"
+    status_error="exit ${rc}: $(first_line "${text#$'An unhandled exception has been thrown:\n'}")"
     [ "${rc}" -eq 0 ] && [ -n "${status_json}" ]
 }
 

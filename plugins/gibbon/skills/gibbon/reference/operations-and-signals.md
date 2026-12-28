@@ -11,7 +11,7 @@ A healthy Gibbon container in this app satisfies all of the below. Run these che
 5. **Uploads writable**. `uploads/cache/` owned by `www-data`, mode 755. Gibbon writes compiled templates here on every request.
 6. **No PHP fatal errors**. They go to Apache's error log, which is the container's own output and usually not readable from here ([shell-access.md](shell-access.md#the-apache-error-log)). Checks 1 to 3 and the user's report are your signals; Clouve support can read the container log.
 
-The Clouve healthcheck configured in `apps/gibbon/clv-docker-compose.yml` (in Clouve's magneto repo) is an HTTP GET against `/index.php`, port 80, initial delay 60s, interval 30s, timeout 15s, failure threshold 15. A container that fails this for 7.5 minutes is restarted by Clouve's orchestrator.
+The Clouve healthcheck configured in `apps/gibbon/clv-docker-compose.yml` (in Clouve's magneto repo) is an HTTP GET against `/index.php`, port 80, initial delay 60s, interval 30s, timeout 15s, failure threshold 15. Clouve's orchestrator restarts the container when it fails this for 7.5 minutes after having passed it once. A container that hasn't passed it yet and refuses it is restarted after about 10 minutes, or after about 8.5 in a version published before 5.0.6.
 
 ## When a stand-in answers
 

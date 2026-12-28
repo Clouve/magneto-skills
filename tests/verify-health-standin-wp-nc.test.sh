@@ -64,25 +64,26 @@ cat > "${bin}/sshpass" <<'F'
 printf 'sshpass %s\n' "$*" >> "${FAKE_CALLS}"
 cmd="${!#}"
 case "${cmd}" in
-  *needs-attention*) [ -f "${FAKE_WWW}/.clouve-state/needs-attention" ] || exit 1
-                     cat "${FAKE_WWW}/.clouve-state/needs-attention" ;;
+  *needs-attention*) bash -c "${cmd//\/var\/www\/html/${FAKE_WWW}}" ;;   # the command itself, on the made-up site
   *) echo "ssh: connect to host: Connection refused" >&2; exit 255 ;;
 esac
 F
 printf '#!/bin/bash\nprintf "clv-secret %%s\\n" "$*" >> "${FAKE_CALLS}"\nexit 2\n' > "${bin}/clv-secret"
+printf '#!/bin/bash\n[ "$1" = -n ] && shift\nexec "$@"\n' > "${bin}/sudo"
 chmod 755 "${bin}"/*
 REASON="WordPress's tables are gone, but this volume already holds a site, so it isn't installed again. Nothing was changed."
 ESC=$'\033'
-run() { # run APP MODE NOTE(plain|ctl|none)
-  local app="$1" mode="$2" note="$3" title i
+run() { # run APP MODE NOTE(plain|ctl|none) [the note's folder]
+  local app="$1" mode="$2" note="$3" title i dir="${4:-${DIR}}"
   case "${app}" in wordpress) title=WordPress ;; nextcloud) title=Nextcloud ;; esac
   rm -rf "${work}/www" "${work}/port"; : > "${work}/calls"; mkdir -p "${work}/www"
   if [ "${note}" != none ]; then
-    mkdir -m 700 "${work}/www/.clouve-state"; local r="${REASON//WordPress/${title}}"
+    mkdir -m 700 "${work}/www/${dir}"; local r="${REASON//WordPress/${title}}"
     [ "${note}" = ctl ] && r="${ESC}[31m${r}${ESC}[0m"$'\r'
-    printf 'reason=%s\nsince=2026-12-21T12:00:00Z\nfrom=\nto=\nkind=repair\nlast_good=\n' "${r}" > "${work}/www/.clouve-state/needs-attention"
+    printf 'reason=%s\nsince=2026-12-21T12:00:00Z\nfrom=\nto=\nkind=repair\nlast_good=\n' "${r}" > "${work}/www/${dir}/needs-attention"
   fi
-  local before; before="$({ md5sum < "${work}/www/.clouve-state/needs-attention"; } 2>/dev/null)"
+  [ -z "${OTHER:-}" ] || { mkdir -m 700 "${work}/www/${OTHER}"; echo "reason=the other folder's note" > "${work}/www/${OTHER}/needs-attention"; }
+  local before; before="$({ md5sum < "${work}/www/${dir}/needs-attention"; } 2>/dev/null)"
   python3 -I "${serve}" "${work}/port" "${mode}" "${app}" "${title}" /status.php & spid=$!
   for ((i = 0; i < 200; i++)); do [ -s "${work}/port" ] && break; sleep 0.1; done
   local env=(PATH="${bin}:${PATH}" FAKE_CALLS="${work}/calls" FAKE_WWW="${work}/www" CLOUVE_OPS_PASSWORD=test-ops
@@ -95,15 +96,16 @@ run() { # run APP MODE NOTE(plain|ctl|none)
       NEXTCLOUD_DB_NAME=nextcloud NEXTCLOUD_DB_USER=nextcloud NEXTCLOUD_DB_PASSWORD=test-db bash "${nc}" < /dev/null 2>&1)" || RC=$?
   fi
   stop; CALLS="$(cat "${work}/calls")"
-  NOTE_AFTER="$({ md5sum < "${work}/www/.clouve-state/needs-attention"; } 2>/dev/null)"; [ "${NOTE_AFTER}" = "${before}" ] && NOTE_AFTER=same
+  NOTE_AFTER="$({ md5sum < "${work}/www/${dir}/needs-attention"; } 2>/dev/null)"; [ "${NOTE_AFTER}" = "${before}" ] && NOTE_AFTER=same
 }
 for app in wordpress nextcloud; do
-  [ "${app}" = wordpress ] && T=WordPress || T=Nextcloud
+  if [ "${app}" = wordpress ]; then T=WordPress DIR=.clouve-state READ="sudo -n cat /var/www/html/.clouve-state/needs-attention"
+  else T=Nextcloud DIR=_oc_upgrade READ='sudo -n sh -c "cd /var/www/html/.clouve-state 2>/dev/null || cd /var/www/html/_oc_upgrade && cat needs-attention"'; fi
   R="${REASON//WordPress/${T}}"
   echo "${app}: stopped, with a note"
   run "${app}" stopped plain
   has "it says ${T} is stopped, with the note's reason (WORDS 32)" "${T} is stopped, not starting: ${R}" "${OUT}"
-  has "... read the note with sudo -n cat over clouve-ops" "sudo -n cat /var/www/html/.clouve-state/needs-attention" "${CALLS}"
+  has "... read the note with sudo -n cat over clouve-ops" "${READ}" "${CALLS}"
   same "... and left it as it was" same "${NOTE_AFTER}"
   same "... exits 3 (RED)" 3 "${RC}"
   lacks "... asked clv-secret for nothing" "clv-secret" "${CALLS}"
@@ -115,7 +117,9 @@ for app in wordpress nextcloud; do
   has "it says ${T} is stopped and how to read the note" "${T} is stopped, not starting: a stand-in answers for it, and its note couldn't be read here." "${OUT}"
   echo "${app}: being set up"
   run "${app}" setup none
-  has "it says ${T} is being set up" "${T} is being set up: its first install is running, and a stand-in answers until it ends" "${OUT}"
+  # Nextcloud's page also answers during an upgrade (release 5.0.6, D506-12)
+  [ "${app}" = wordpress ] && runs="its first install is running" || runs="an install or an upgrade is running"
+  has "it says ${T} is being set up" "${T} is being set up: ${runs}, and a stand-in answers until it ends" "${OUT}"
   lacks "... reads no note" "needs-attention" "${CALLS}"
   lacks "... no word of a stop" "is stopped" "${OUT}"
   if [ "${app}" = wordpress ]; then
@@ -128,4 +132,14 @@ for app in wordpress nextcloud; do
   lacks "no word of a stand-in" "stand-in" "${OUT}"
   lacks "... reads no note" "needs-attention" "${CALLS}"
 done
+# From release 5.0.6 Nextcloud's note is in _oc_upgrade. An image from before it writes .clouve-state, so when that folder
+# is there, after a way back too, its note is the one that counts (D506-120).
+echo "nextcloud: an image from before release 5.0.6"
+DIR=_oc_upgrade R="${REASON//WordPress/Nextcloud}"
+run nextcloud stopped plain .clouve-state
+has "the note is read from .clouve-state" "Nextcloud is stopped, not starting: ${R}" "${OUT}"
+same "... and left as it was" same "${NOTE_AFTER}"
+OTHER=_oc_upgrade run nextcloud stopped plain .clouve-state
+has "with both folders there, too" "Nextcloud is stopped, not starting: ${R}" "${OUT}"
+lacks "... and not the other folder's" "the other folder's note" "${OUT}"
 echo; echo "verify-health-standin-wp-nc: ${pass} passed, ${fail} failed"; [ "${fail}" -eq 0 ]

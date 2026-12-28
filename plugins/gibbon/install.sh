@@ -61,7 +61,9 @@ if ! apt-get update -qq; then
     exit 1
 fi
 
-if ! apt-get install -y --no-install-recommends "${missing[@]}"; then
+# --force-confold: a /etc/ssh/ssh_config that somebody changed stays as it is. Without it dpkg asks what to do with the
+# file, gets no answer here, and the install fails at every start.
+if ! apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold "${missing[@]}"; then
     echo "[gibbon/install] apt-get install failed for: ${missing[*]}" >&2
     exit 1
 fi

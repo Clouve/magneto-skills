@@ -465,8 +465,9 @@ for arg in "\$@"; do case "\${arg}" in -*) ;; *) rm -f -- "\${arg}" ;; esac; don
 FAKE
 
 # rm: the real rm. $FAKE_RM_FAIL makes it fail without removing anything, so a case can have a file that
-# neither shred nor rm can delete.
-real_rm="$(command -v rm)"
+# neither shred nor rm can delete. It is the system's own (command -p): in a Claude Code session the first rm on PATH is
+# Claude Code's check, which runs the next rm on PATH. That would be this fake, and the two would call each other.
+real_rm="$(command -pv rm)"
 fake rm <<FAKE
 #!/bin/bash
 if [ -n "\${FAKE_RM_FAIL:-}" ]; then echo "rm: fake failure" >&2; exit 1; fi
@@ -6755,7 +6756,7 @@ new_br_case "occ can't report the status"
 FAKE_BR_STATUS_FAIL=1
 run_in file "${backup_sh}"
 expect_rc 1
-if [[ "${err}" == *'An unhandled exception has been thrown'* ]]; then ok "${case_label}: stderr shows occ's first line"; else bad "${case_label}: stderr should show what occ said" "$(dump_case)"; fi
+if [[ "${err}" == *'so this backup does not start: Doctrine'*"Table 'nextcloud.oc_appconfig' doesn't exist"* && "${err}" != *'An unhandled exception'* ]]; then ok "${case_label}: stderr shows occ's line with the cause, without the heading above it"; else bad "${case_label}: stderr should show the cause that occ named" "$(dump_case)"; fi
 expect_eq "nothing made" "|off" "$(br_backups_now)|$(br_now_maint)"
 new_br_case "Nextcloud is not installed"
 FAKE_BR_INSTALLED=false
@@ -7375,6 +7376,7 @@ sum_before="$(br_tree_sum)"
 br_restore file
 expect_rc 2
 expect_eq "nothing changed" "${sum_before}" "$(br_tree_sum)"
+if [[ "${err}" == *'occ status failed (exit 1: Doctrine'*"Table 'nextcloud.oc_appconfig' doesn't exist"* && "${err}" != *'An unhandled exception'* ]]; then ok "${case_label}: stderr shows occ's line with the cause, without the heading above it"; else bad "${case_label}: stderr should show the cause that occ named" "$(dump_case)"; fi
 
 section "restore.sh: a run that is stopped, and a session that drops"
 new_br_case "SIGTERM while the users' files are extracted: it stops there, with the marker and maintenance mode on"

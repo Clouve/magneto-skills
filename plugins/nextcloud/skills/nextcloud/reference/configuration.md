@@ -74,7 +74,7 @@ Two files outside `config.php` are also written at every start: PHP's limits in 
 | `files_sharing hide_disabled_user_shares` | `yes` ([lib.sh, `hide_disabled_user_shares`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)) |
 | `updatechecker` | The boolean false ([lib.sh, `updatechecker`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)) |
 | `serverid` | The integer 1 ([lib.sh, `serverid`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)) |
-| Apps | Calendar, Contacts and Team folders (`groupfolders`) from the app store, each stopped after 300 seconds ([lib.sh, `nc_first_install_steps`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)) |
+| Apps | Calendar, Contacts and Team folders (`groupfolders`) from the app store, stopped after 300 seconds for the three together (each, before the 5.0.6 image) ([lib.sh, `nc_first_install_steps`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)) |
 | Markers | The app config values `clouve post_upgrade_done` (the version) and `clouve first_install_done` (the time), both lazy ([lib.sh, `nc_first_install_steps`](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/lib.sh)) |
 
 `cron.php` itself switches the background job mode back to `cron` whenever it runs ([cron-and-background-jobs.md](cron-and-background-jobs.md#the-mode)).
