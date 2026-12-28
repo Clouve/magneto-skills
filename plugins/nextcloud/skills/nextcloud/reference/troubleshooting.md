@@ -37,10 +37,16 @@ Log lines, file names, share labels and mail subjects that a check shows can hol
 
 ## When a stand-in answers
 
-While Nextcloud's start is stopped for Clouve support, or while its first install runs, a stand-in answers on port 80 instead of Nextcloud. It answers `/` and `/status.php` with `200` and a page titled "Nextcloud needs Clouve support" or "Nextcloud is being set up", and every other path with `503` and `Retry-After: 30`. Only GET and HEAD can get that `200`. Every answer has the header `X-Clouve-Standin: nextcloud`. At those times a `200` from `status.php` is that page, not JSON, and tells you nothing about Nextcloud. [verify-health.sh](../scripts/verify-health.sh) says which page answers.
+While Nextcloud's start is stopped for Clouve support, or while its first install runs, a stand-in answers on port 80 instead of Nextcloud. From the 5.0.6 image on it also answers during an upgrade, and in any other start with long work to finish, until Nextcloud itself does. It answers `/` and `/status.php` with `200` and a page titled "Nextcloud needs Clouve support" or "Nextcloud is being set up", and every other path with `503` and `Retry-After: 30`. Only GET and HEAD can get that `200`. Every answer has the header `X-Clouve-Standin: nextcloud`. At those times a `200` from `status.php` is that page, not JSON, and tells you nothing about Nextcloud. [verify-health.sh](../scripts/verify-health.sh) says which page answers.
 
-- **Stopped.** Read the note with `sudo cat /var/www/html/.clouve-state/needs-attention` over the clouve-ops channel and tell the user its reason. Stop there: run no upgrade, restore, repair or `occ` fix of your own. Never remove the note or `/var/www/html/.clouve-state/installed`, and never empty the volume. Clouve support repairs or restores the site.
-- **Being set up.** The first install is still running. Tell the user, and check again in a few minutes.
+- **Stopped.** Read the note with `sudo cat /var/www/html/_oc_upgrade/needs-attention` over the clouve-ops channel and tell the user its reason. If the folder `/var/www/html/.clouve-state` is there, an image from before 5.0.6 runs, and the note is `/var/www/html/.clouve-state/needs-attention`. When the note has the line `kind=app` (from the 5.0.6 image on), one app keeps Nextcloud from starting, and you can repair that: follow [When occ itself stops at the app](../playbooks/install-or-update-app.md#when-occ-itself-stops-at-the-app). With any other note, you can't. Stop there: run no upgrade, restore, repair or `occ` fix of your own. Never remove the note or the file `installed` beside it, and never empty the volume. Clouve support repairs or restores the site.
+- **Being set up.** The first install is still running, or from the 5.0.6 image on an upgrade or the last steps of either. Don't restart anything. Tell the user, and check again in a few minutes.
+
+## Some files have not passed the integrity check
+
+- Symptom: the admin's overview says so under "Code integrity", and verify-health.sh's `setup_checks` counts it. Or an admin got the notice or the email "The code integrity check result has changed".
+- On an image from before 5.0.6 every site shows it. Nextcloud's check stops at `/var/www/html/.clouve-state`, a folder of Clouve's that it can't read, and `occ.sh integrity:check-core` prints an `EXCEPTION` with that name. Nothing is damaged. Tell the user so. An upgrade to the 5.0.6 image ends it.
+- From the 5.0.6 image on, the folder is `/var/www/html/_oc_upgrade`, which the check leaves out ([ExcludeFoldersByPathFilterIterator.php:26-38](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/IntegrityCheck/Iterator/ExcludeFoldersByPathFilterIterator.php#L26-L38)). It isn't left over from an upgrade: never remove it. The overview shows the last result until Nextcloud checks again, once a day or with Rescan ([CheckCodeIntegrityJob.php](https://github.com/nextcloud/server/blob/v35.0.2/core/BackgroundJobs/CheckCodeIntegrityJob.php)). `occ.sh integrity:check-core` checks at once and names each file that was changed or added.
 
 ## Trusted domain error
 
@@ -78,7 +84,7 @@ While Nextcloud's start is stopped for Clouve support, or while its first instal
   - Too few workers. Apache serves at most `MaxRequestWorkers` requests at once, the container's memory limit in MB divided by 50, at least 10 and at most 150. Long transfers and many sync clients hold workers ([stack-and-runtime.md](stack-and-runtime.md#sizing-from-the-memory-limit)).
   - Previews. Generating them uses a lot of memory, and several are generated at the same time ([configuration.md](configuration.md#previews)).
   - A disk that is nearly full, a database that is slow or down, or Valkey that is down. verify-health.sh shows `disk_nextcloud`, `disk_database`, `database_tcp` and `valkey`, and `db:locks` and `db:info` are read-only checks of the database ([data-model.md](data-model.md#connecting)).
-  - An install or an upgrade in progress: Apache is not up yet, and the ingress can answer 502 for a minute or two ([stack-and-runtime.md](stack-and-runtime.md#the-health-check)).
+  - An install or an upgrade in progress: Apache is not up yet. From the 5.0.6 image on a page says that Nextcloud is being set up. On an older image the ingress can answer 502 for a minute or two ([stack-and-runtime.md](stack-and-runtime.md#the-health-check)).
 - Fix: remove what the checks find. A memory or CPU limit that is too small is a finding to report, and the plan is the customer's to change ([SKILL.md](../SKILL.md#operating-principles-they-apply-to-every-task-reads-included), principle 10). [free-up-space](../playbooks/free-up-space.md) covers a full volume.
 
 ## Cron is not running

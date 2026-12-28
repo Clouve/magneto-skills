@@ -73,7 +73,7 @@ It prints the number of apps. `app:list` is a core command, so it works while an
 
 **Gate** (the maintenance mode row of [SKILL.md](../SKILL.md#safety-gates-enforce-these-in-every-flow)): "Announce it (everyone gets a 503 page); ack". It applies when maintenance mode is off now, which the first command of check 1, run again right before you ask, shows. The backup then turns maintenance mode on while it dumps the database and packs `config/` and the apps, and turns it off again at the end. Nobody can use Nextcloud now anyway, so the announcement can be short. With maintenance mode on already, the backup leaves it on and writes no marker ([backup-restore.md](../reference/backup-restore.md#backupsh)).
 
-When check 3 listed `BACKUP-IN-PROGRESS`, this backup refuses with exit 1 and `a backup that stopped (<name>) left ...`. Its message says how to clear the way: maintenance mode off first, then the marker ([backup.sh:444-462](../scripts/backup.sh#L444-L462)). So do A4 first, then B3, and then this step.
+When check 3 listed `BACKUP-IN-PROGRESS`, this backup refuses with exit 1 and `a backup that stopped (<name>) left ...`. Its message says how to clear the way: maintenance mode off first, then the marker ([backup.sh:446-464](../scripts/backup.sh#L446-L464)). So do A4 first, then B3, and then this step.
 
 ```bash
 /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/run-in-nextcloud.sh backup.sh
@@ -224,7 +224,7 @@ Both are `false`. Then read the log level with A5's first command. When it print
 
 ### B3. Remove a dead backup's marker
 
-Do this only after maintenance mode is off, and only when two reads, run again right before you ask, show the marker of a backup that is no longer running. The listing of check 3 shows `-rw------- root BACKUP-IN-PROGRESS` under its first line `drwx------ root clouve-backups`, and verify-health.sh shows `init_lock` OK. That holds as well for a marker that a backup left when it ended with exit 5 after check 3 ran, such as during A3. Until the marker goes, every new backup refuses with exit 1. The container's next start would remove it ([backup-restore.md](../reference/backup-restore.md#backupsh)). backup.sh's message for this case says to turn maintenance mode off first and then remove the marker, and SKILL.md allows removing a marker by hand only when a script's message says how ([backup.sh:458-461](../scripts/backup.sh#L458-L461), [SKILL.md](../SKILL.md#what-the-clouve-image-does-at-every-start-and-the-limits)).
+Do this only after maintenance mode is off, and only when two reads, run again right before you ask, show the marker of a backup that is no longer running. The listing of check 3 shows `-rw------- root BACKUP-IN-PROGRESS` under its first line `drwx------ root clouve-backups`, and verify-health.sh shows `init_lock` OK. That holds as well for a marker that a backup left when it ended with exit 5 after check 3 ran, such as during A3. Until the marker goes, every new backup refuses with exit 1. The container's next start would remove it ([backup-restore.md](../reference/backup-restore.md#backupsh)). backup.sh's message for this case says to turn maintenance mode off first and then remove the marker, and SKILL.md allows removing a marker by hand only when a script's message says how ([backup.sh:460-463](../scripts/backup.sh#L460-L463), [SKILL.md](../SKILL.md#what-the-clouve-image-does-at-every-start-and-the-limits)).
 
 **Gate**: an ack. It is a removal in the container, like the `rm -rf` row of the gates table. Show the command and wait for a yes:
 

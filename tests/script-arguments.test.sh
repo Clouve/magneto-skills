@@ -93,6 +93,20 @@ for f in "$REPO"/plugins/*/install.sh; do
     goes_on "$f" dpkg-query
 done
 if [ "$hooks" -ge 8 ]; then pass "the install hooks were found ($hooks)"; else fail "only $hooks install hooks were found"; fi
+# With an apt-get that works, and an rm that removes nothing: each hook has dpkg keep a changed ssh_config, so it never
+# asks about it (D506-116).
+cp -r "$T/bin" "$T/apt"
+printf '#!/bin/sh\necho "apt-get $*" >> "$CALLS"\n' | tee "$T/apt/apt-get" > "$T/apt/rm"
+chmod +x "$T/apt/rm"
+for f in "$REPO"/plugins/*/install.sh; do
+    f=${f#"$REPO/"}
+    : > "$CALLS"
+    env -i PATH="$T/apt:/usr/bin:/bin" CALLS="$CALLS" bash "$REPO/$f" > /dev/null 2>&1 < /dev/null
+    RC=$?
+    if [ "$RC" = 0 ] && grep -qE '^apt-get install .*-o Dpkg::Options::=--force-confold .*openssh-client' "$CALLS"; then
+        pass "$(name_of "$f"): dpkg keeps a changed ssh_config and asks nothing"
+    else fail "$(name_of "$f"): dpkg keeps a changed ssh_config and asks nothing ($(said))"; fi
+done
 
 echo "moodle maintenance.sh"
 f="$(s moodle maintenance.sh)"

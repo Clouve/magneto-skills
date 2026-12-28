@@ -221,7 +221,9 @@ for app in wordpress nextcloud; do
   ts="${plugins}/${app}/skills/${app}/reference/troubleshooting.md"
   if grep -qx '## When a stand-in answers' "${ts}"; then ok "${app}: troubleshooting.md has When a stand-in answers"
   else bad "${app}: troubleshooting.md has When a stand-in answers"; fi
-  if section_says "${ts}" '^## When a stand-in answers$' '- **Stopped.**' "sudo cat ${note}" "tell the user its reason" \
+  n="${note}"
+  [ "${app}" = wordpress ] || n='/var/www/html/_oc_upgrade/needs-attention'   # from release 5.0.6 (D506-120)
+  if section_says "${ts}" '^## When a stand-in answers$' '- **Stopped.**' "sudo cat ${n}" "tell the user its reason" \
       "Stop there" "Never remove the note"; then
     ok "${app}'s When a stand-in answers keeps its Stopped bullet: the note's path, Stop there, never remove the note"
   else

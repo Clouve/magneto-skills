@@ -29,7 +29,7 @@ TABLE=(
   "gibbon|reference/operations-and-signals.md|## When a stand-in answers|/var/www/html/.clouve-state/needs-attention|verify-health.sh"
   "odoo|reference/stack-and-runtime.md|## When a stand-in answers|/var/lib/odoo/.clouve-state/needs-attention|verify-health.sh"
   "wordpress|reference/troubleshooting.md|## When a stand-in answers|/var/www/html/.clouve-state/needs-attention|verify-health.sh"
-  "nextcloud|reference/troubleshooting.md|## When a stand-in answers|/var/www/html/.clouve-state/needs-attention|verify-health.sh"
+  "nextcloud|reference/troubleshooting.md|## When a stand-in answers|/var/www/html/_oc_upgrade/needs-attention|verify-health.sh"
   "limesurvey|playbooks/recover-from-a-failed-upgrade.md|### 5. The container is waiting for a repair|clouve/needs-attention|upgrade-state.sh"
   "suitecrm|playbooks/failed-upgrade.md|## A container that waits for a person|tmp/clouve-backup|upgrade-state.sh"
   "owncloud|none: the listing has no AI Assistant"

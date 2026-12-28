@@ -26,12 +26,12 @@
 #   http_status        GET /status.php over HTTP to NEXTCLOUD_HOST with the public Host header (the host of
 #                      NEXTCLOUD_URL). 200 with "installed":true is OK. 400 is FAIL: the host is not in
 #                      trusted_domains. Anything else is FAIL, with the code. From 5.0.3, while the start is
-#                      stopped for Clouve support or a first install runs, the image's stand-in answers instead
+#                      stopped for Clouve support or a first install runs (from 5.0.6 an upgrade too), a stand-in answers instead
 #                      of Nextcloud: status.php gets 200 and its page, "Nextcloud needs Clouve support" or
 #                      "Nextcloud is being set up", where Nextcloud answers JSON. Being set up is WARN, and says so. Stopped is
 #                      FAIL: "Nextcloud is stopped, not starting: <reason>", with the reason read from the stop
-#                      note, /var/www/html/.clouve-state/needs-attention (root's; `sudo -n cat` over ssh, which
-#                      never changes or removes it), and how to read it when it can't be read here.
+#                      note, needs-attention in /var/www/html/_oc_upgrade, or in .clouve-state when that is there: an image from before 5.0.6
+#                      runs then (root's; `cat` over ssh never changes or removes it), and how to read it when it can't be read here.
 #   http_login_page    GET /login, same Host. 200 is OK, else FAIL. The one exception: a 503 while status.php
 #                      says maintenance mode is on is WARN, since Nextcloud answers every page but status.php
 #                      with 503 then, and the maintenance check already warns about it. Not run (WARN) while
@@ -433,9 +433,9 @@ if [ "${http_code}" = 200 ] && ! jq -e 'type == "object"' "${work_dir}/status.js
     fi
 fi
 if [ "${standin}" = setup ]; then
-    check http_status WARN "Nextcloud is being set up: its first install is running, and a stand-in answers until it ends"
+    check http_status WARN "Nextcloud is being set up: an install or an upgrade is running, and a stand-in answers until it ends"
 elif [ "${standin}" = stopped ]; then
-    ssh_run "${NEXTCLOUD_HOST}" 'sudo -n cat /var/www/html/.clouve-state/needs-attention'
+    ssh_run "${NEXTCLOUD_HOST}" 'sudo -n sh -c "cd /var/www/html/.clouve-state 2>/dev/null || cd /var/www/html/_oc_upgrade && cat needs-attention"'
     reason=""
     if [ "${ssh_rc}" -eq 0 ]; then
         while IFS= read -r line; do
@@ -446,7 +446,7 @@ elif [ "${standin}" = stopped ]; then
     if [ -n "${reason}" ]; then
         check http_status FAIL "Nextcloud is stopped, not starting: ${reason:0:1000}"
     else
-        check http_status FAIL "Nextcloud is stopped, not starting: a stand-in answers for it, and its note couldn't be read here. Read it with 'sudo cat /var/www/html/.clouve-state/needs-attention' over the clouve-ops channel"
+        check http_status FAIL "Nextcloud is stopped, not starting: a stand-in answers for it, and its note couldn't be read here. Read it with 'sudo cat /var/www/html/_oc_upgrade/needs-attention' over the clouve-ops channel, or in /var/www/html/.clouve-state when that folder is there"
     fi
 else
 case "${http_code}" in

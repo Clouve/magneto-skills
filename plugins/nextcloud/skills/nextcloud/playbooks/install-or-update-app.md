@@ -32,7 +32,7 @@ Values in commands, such as a group id or a download address, go in single quote
    ```
 
    - A version under `enabled`: the app is on. For an update, go to step 7.
-   - A version under `disabled`: the app is on disk, shipped with Nextcloud or installed before, so it needs no store lookup (step 1). Step 2 decides whether it needs a review, and step 5 turns it on with `app:enable`. `app:install` would print `<app id> already installed` and exit 1 ([Install.php:65-70](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/App/Install.php#L65-L70)).
+   - A version under `disabled`: the app is on disk, shipped with Nextcloud or installed before, so it needs no store lookup (step 1). If it is in `custom_apps/`, first check that its copy is whole ([A copy with files missing](#a-copy-with-files-missing)). Step 2 decides whether it needs a review, and step 5 turns it on with `app:enable`. `app:install` would print `<app id> already installed` and exit 1 ([Install.php:65-70](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/App/Install.php#L65-L70)).
    - `null` for both: the app is not on disk. It comes from the store, or from somewhere else (step 6).
 
    `app:list` reads only the apps folders, and an empty section comes back as `[]`, which the `?` and the `// null` above handle ([apps.md](../reference/apps.md#listing-apps)).
@@ -309,7 +309,8 @@ It prints `<app id> <version> disabled` ([Disable.php:50-64](https://github.com/
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `app:install` exits 1 with `<app id> already installed` | The app is on disk, in `apps/` or `custom_apps/` | Use `app:enable` (step 5) |
+| `app:install` exits 1 with `<app id> already installed` | The app is on disk, in `apps/` or `custom_apps/`. A copy in `custom_apps/` can have files missing | For an app in `custom_apps/`, check the copy first ([A copy with files missing](#a-copy-with-files-missing)). A whole one needs only `app:enable` (step 5) |
+| `app:install calendar` exits 1 with `Error: The table with name "..." already exists.` | An earlier install of Calendar was stopped after it had made its first tables, and Calendar makes them without looking whether they are there | [Tables that a stopped install of Calendar left](#tables-that-a-stopped-install-of-calendar-left) |
 | `Error: Could not download app <app id>, it was not found on the appstore`, exit 1 | The store didn't answer, Nextcloud may not use it, or no release fits ([apps.md](../reference/apps.md#the-app-store-and-reaching-it)). A failed request keeps the list empty for 300 seconds | Check 3, then [troubleshooting.md](../reference/troubleshooting.md#the-app-store-is-unreachable). A store that the container can't reach is the platform's to fix, so the user asks Clouve |
 | `Error: App "<name>" cannot be installed because it is not compatible with this version of the server.`, exit 1, or the same line without `Error: ` from `app:enable` | The release doesn't declare Nextcloud 35. `app:install` had already copied it into `custom_apps/`, and step 6 copies it there itself, so it is on disk but not installed ([Installer.php:322-330](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Installer.php#L322-L330), [Installer.php:78-88](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Installer.php#L78-L88), [Enable.php:107-109](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/App/Enable.php#L107-L109)) | Remove the download (below). Don't use `-f`: it skips the version check and doesn't make the app work |
 | `Error: App "<name>" cannot be installed because the following dependencies are not fulfilled: ...`, exit 1, or the same line without `Error: ` from `app:enable` | The release needs something the container lacks, and the list names it, such as `The command line tool <name> could not be found` ([AppManager.php:1272-1288](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/App/AppManager.php#L1272-L1288), [DependencyAnalyzer.php:191-215](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/App/DependencyAnalyzer.php#L191-L215)) | Remove the download (below). A missing program or PHP extension is part of the image, so tell the user the app can't run here |
@@ -329,7 +330,45 @@ When backup.sh exits 5, the backup is complete and kept, but maintenance mode is
 /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh status --output=json | jq '{maintenance, needsDbUpgrade}'
 ```
 
-The first prints `Maintenance mode disabled` ([Mode.php:56-62](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/Maintenance/Mode.php#L56-L62)), and `maintenance` reads `false`. The backup's `BACKUP-IN-PROGRESS` marker stays until the container's next start, so the next backup.sh stops on it, with a message that says how to clear it ([backup.sh:444-462](../scripts/backup.sh#L444-L462)).
+The first prints `Maintenance mode disabled` ([Mode.php:56-62](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/Maintenance/Mode.php#L56-L62)), and `maintenance` reads `false`. The backup's `BACKUP-IN-PROGRESS` marker stays until the container's next start, so the next backup.sh stops on it, with a message that says how to clear it ([backup.sh:446-464](../scripts/backup.sh#L446-L464)).
+
+### A copy with files missing
+
+An app's install can be stopped while Nextcloud copies the files, and on a full disk Nextcloud leaves out what it can't write and still says that the app is installed. Such an app can take down every page once it is on. On a site whose first start ran an image from before release 5.0.6, Calendar, Contacts and Team folders (`groupfolders`) can have files missing, and a later start doesn't repair them ([README.md, § Hooks](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/README.md#hooks)). Nextcloud compares an app's files with the signature that came with them ([CheckApp.php:52-91](https://github.com/nextcloud/server/blob/v35.0.2/core/Command/Integrity/CheckApp.php#L52-L91)):
+
+```bash
+/clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh integrity:check-app <app id>
+```
+
+- It prints nothing and exits 0: the copy is whole.
+- `<app id>: <n> errors found:` and exit 1: the lines below it say what is wrong. `FILE_MISSING` names files that aren't there. `INVALID_HASH` names files with another content, such as empty ones. Of several files with the same content it names only one, so one name can stand for many empty files. `EXCEPTION` means that the signature itself can't be read. `EXTRA_FILE` alone means that nothing is missing.
+- `<app id>: App signature not found, skipping app integrity check` and exit 0: this is not a pass, because nothing was compared. Calendar, Contacts and Team folders all come with a signature, so for them it means that files are missing. Another app may never have had one. Then compare its number of files with the release's, as in steps 3 and 6.
+
+`INVALID_HASH` without `FILE_MISSING` can also be a change that somebody made on purpose. Ask the user, because a new copy loses that change.
+
+To replace a copy with files missing, back up first (step 4). Find out whether there is room for the new one, because a full volume cuts it short again ([free-up-space](free-up-space.md)). When the app is on, turn it off. While it is off nobody can use it, and with Team folders that includes the files in them, so say that and wait for a yes. Note what the first command prints, because `app:disable` forgets the groups:
+
+```bash
+/clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh config:app:get <app id> enabled
+/clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh app:disable <app id>
+```
+
+Then remove the copy with `app:remove --keep-data` as in the next section, which leaves the app's settings and tables as they are, and install it again (step 5). That turns it on for everyone, so when the first command printed a list of groups, end with `app:enable --groups` (step 5). At the end run the check once more. Nextcloud keeps its result, and the admin's overview page names an app that failed until a later check of it passes.
+
+When the copy stops every `occ.sh` command, neither the check nor `app:disable` runs. Then [move the folder away](#when-occ-itself-stops-at-the-app) first, and install the app again after that.
+
+### Tables that a stopped install of Calendar left
+
+The image has a script that removes them, from release 5.0.6 on ([first-apps.php](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/image/installer/first-apps.php)). It does so only when Calendar has no migrations recorded and no `installed_version`, and the tables are empty, so it can't take anything from a site that ever used Calendar. The install that failed has left its files in `custom_apps/`, so first remove those as in the next section. Then show the user this command, say that it removes empty tables, and wait for their yes:
+
+```bash
+SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n -u www-data env PHP_MEMORY_LIMIT=512M PHP_UPLOAD_LIMIT=512M php /clouve/nextcloud/installer/first-apps.php tables calendar'; echo "exit: $?"
+```
+
+- The tables' names and `exit: 0`: they are gone. Install Calendar again (step 5).
+- `exit: 0` alone: there were none of these tables, so something else stops the install. Tell the user what `app:install` printed.
+- `the tables of calendar stay: ...` and `exit: 3`: one of the conditions isn't met. Don't remove the tables another way. Tell the user what it printed, for a support ticket.
+- `Could not open input file` and `exit: 1`: the image is older than 5.0.6. Tell the user, for a support ticket.
 
 ### Removing a download that failed to install
 
@@ -340,7 +379,7 @@ A release that failed the version or dependency check stays in `custom_apps/`, a
 /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh config:app:get <app id> installed_version
 ```
 
-When the second prints a version, the app was installed once before: stop, and tell the user what you found. When the first prints a path under `/var/www/html/custom_apps/` and the second prints nothing, show the user this command and wait for their yes:
+When the second prints a version, the app was installed once before: stop, and tell the user what you found. The one exception is a copy with files missing that you turned off to replace it (above): go on with that one. When the first prints a path under `/var/www/html/custom_apps/` and the second prints nothing, or in that exception, show the user this command and wait for their yes:
 
 ```bash
 /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh app:remove --keep-data <app id>
@@ -360,22 +399,57 @@ It prints only `exit: 0`. `exit: 1` with nothing above it means that the id fail
 
 ### When occ itself stops at the app
 
-Nextcloud catches most errors of an app while it starts up. A few PHP errors can't be caught, and then the process ends ([ErrorHandler.php:33-39](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Log/ErrorHandler.php#L33-L39)). When every `occ.sh` command exits 255 without `could not reach` and prints a PHP fatal error with a path under `/var/www/html/custom_apps/<app id>/`, occ can't turn that app off, because it loads the enabled apps before any command runs ([Application.php:85-140](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Console/Application.php#L85-L140)). Moving the app's folder out of `custom_apps/` lets occ start again. This works only for an app in `custom_apps/`. When the path is under `/var/www/html/apps/`, the app ships with the image: tell the user what you found, for a support ticket, and stop there.
+occ loads the enabled apps before any command runs ([Application.php:85-140](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Console/Application.php#L85-L140)). Nextcloud catches most errors of an app then, but not a file that its autoloader misses ([Coordinator.php:71-82](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/AppFramework/Bootstrap/Coordinator.php#L71-L82)), and a few PHP errors can't be caught ([ErrorHandler.php:33-39](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Log/ErrorHandler.php#L33-L39)). An update that was cut off leaves the first kind, and a faulty release can bring either. Then every `occ.sh` command exits 1 or 255 without `could not reach`, and its error names a path under `/var/www/html/custom_apps/<app id>/`: `An unhandled exception has been thrown:`, or `PHP Fatal error:`. occ can't turn that app off, but with the app's folder out of the way it starts again. This works only for an app in `custom_apps/`. When the path is under `/var/www/html/apps/`, the app ships with the image: tell the user what you found, for a support ticket, and stop there.
 
-**Gate**: an ack, as in step 8. Show the user this command, say that every page of the app stops at once and that the folder goes to `/tmp` in the container, which is not on the volume, so a restart loses it. Then wait for their yes:
+An error can also name no file of the app, only a class that isn't there, such as `Could not resolve OCA\GroupFolders\Folder\FolderManager!`. The word after `OCA\` is the app's namespace, and this finds its folder. At a stopped start you don't need it, because the note names the app:
 
 ```bash
-SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n -u www-data mv /var/www/html/custom_apps/<app id> /tmp/<app id>.moved-aside'
+SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n grep -rlF --include=info.xml "<namespace>GroupFolders</namespace>" /var/www/html/custom_apps'
 ```
 
-Then turn the app off, and read back that it stays off:
+It prints `/var/www/html/custom_apps/groupfolders/appinfo/info.xml`. A folder whose name begins with a dot doesn't count. When it prints nothing, look for a folder with that name in small letters. An app that is off is not the cause, even when the error names its class: another app asked for it, so tell the user what you found and stop there.
+
+**At a stopped start.** From the 5.0.6 image on, a container that starts with such an app stops and waits ([README.md, § An app that keeps Nextcloud from starting](https://github.com/Clouve/magneto/blob/develop/apps/nextcloud/README.md#an-app-that-keeps-nextcloud-from-starting)). The page says "Nextcloud needs Clouve support", and verify-health.sh shows the note's reason: `the app <app id> keeps Nextcloud from starting`. Read the whole note. When it has the line `kind=app`, the steps below repair the site. At any other kind, stop: that one is for Clouve support ([When a stand-in answers](../reference/troubleshooting.md#when-a-stand-in-answers)).
 
 ```bash
+SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n sh -c "cd /var/www/html/.clouve-state 2>/dev/null || cd /var/www/html/_oc_upgrade && cat needs-attention"'
+```
+
+On an older image the container starts over and over instead, and SSH ends with it each time. Give the user what you found, for a support ticket.
+
+**1. Move the folder away.** The gate is an ack, as in step 8. Show the user this command, say that every page of the app stops at once and that its data stays, and wait for their yes. With Team folders, say too that nobody can reach the files in them until the app is installed again. At a stopped start, show the command of step 2 with it, for one yes:
+
+```bash
+[[ '<app id>' =~ ^[a-z][a-z0-9_-]*[a-z0-9]$ ]] && SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n -u www-data mv -T /var/www/html/custom_apps/<app id> /var/www/html/custom_apps/.<app id>.moved-aside'; echo "exit: $?"
+```
+
+It prints only `exit: 0`. `exit: 1` with nothing above it means that the id failed the check. The folder stays on the volume, and Nextcloud looks for no app in a folder whose name begins with a dot ([AppManager.php:221-228](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/App/AppManager.php#L221-L228)). `Directory not empty` means that an earlier copy is there under that name: remove that one first (step 4).
+
+**2. Only at a stopped start: end its wait.** The platform then starts the container again, which can take a few minutes. The command does nothing unless the note says `kind=app`, because on a running site it would stop Apache:
+
+```bash
+SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n sh -c "cd /var/www/html/.clouve-state 2>/dev/null || cd /var/www/html/_oc_upgrade && grep -qx kind=app needs-attention && kill -TERM 1"'; echo "exit: $?"
+```
+
+It prints `exit: 0`, or `exit: 255` when the connection ended first. `exit: 1` or `exit: 2` means that there is no such note, and nothing was done. Then run verify-health.sh until `http_status` is `OK`. The start has removed its note by then. When it stops again, read the new note, because it can name another app.
+
+**3. Turn the app off.** First note what the first command prints. A list such as `["staff"]` means that the app was on for those groups only, and `app:disable` forgets it:
+
+```bash
+/clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh config:app:get <app id> enabled
 /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh app:disable <app id>
 /clouve/skills/nextcloud/plugin/skills/nextcloud/scripts/occ.sh config:app:get <app id> enabled
 ```
 
-The second prints `no`. A restart of the container empties `/tmp`, and the folder goes with it. Nothing breaks, even when the restart comes before the `app:disable`: when Nextcloud loads its apps, it skips one that is recorded as on but has no folder ([AppManager.php:469-476](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/App/AppManager.php#L469-L476), [Coordinator.php:72-81](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/AppFramework/Bootstrap/Coordinator.php#L72-L81), [Application.php:110-115](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Console/Application.php#L110-L115)). The app's tables, settings and data stay either way. A backup made before the install or the update still holds the old folder, in its `apps.tar.gz` ([backup.sh:20](../scripts/backup.sh#L20)). A release that works can come back later with `app:install` (step 5).
+The last prints `no`. Nothing breaks when the container restarts before this step: when Nextcloud loads its apps, it skips one that is recorded as on but has no folder ([AppManager.php:469-476](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/App/AppManager.php#L469-L476), [Coordinator.php:72-81](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/AppFramework/Bootstrap/Coordinator.php#L72-L81), [Application.php:110-115](https://github.com/nextcloud/server/blob/v35.0.2/lib/private/Console/Application.php#L110-L115)). The app's tables, settings and data stay.
+
+**4. Install it again, and remove the old folder.** After an update that was cut off, install the app again now, with a backup first (steps 4 and 5). After a faulty release, wait until the store has one that works. `app:install` turns the app on for everyone, so when step 3 printed a list of groups, end with `app:enable --groups`, as in step 5. Once the app works, or when the user doesn't want it back, remove the old folder. The gate is an ack again. For an app from outside the store it can be the only copy, so say that too:
+
+```bash
+[[ '<app id>' =~ ^[a-z][a-z0-9_-]*[a-z0-9]$ ]] && SSHPASS="${CLOUVE_OPS_PASSWORD:-$(clv-secret CLOUVE_OPS_PASSWORD)}" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 clouve-ops@${NEXTCLOUD_HOST} 'sudo -n -u www-data rm -rf -- /var/www/html/custom_apps/.<app id>.moved-aside'; echo "exit: $?"
+```
+
+It prints only `exit: 0`. A backup made before the update still holds the app's folder, in its `apps.tar.gz` ([backup.sh:20](../scripts/backup.sh#L20)).
 
 ## Tell the user
 
