@@ -261,6 +261,8 @@ read_status() {
         case ${line} in '{'*'}') status_json=${line} ;; esac
     done <<< "${text}"
     if [ "${rc}" -ne 0 ] || [ -z "${status_json}" ]; then
+        # the heading says nothing, the line after it names the cause
+        text=${text#$'An unhandled exception has been thrown:\n'}
         die 1 "occ status failed (exit ${rc}), so this backup does not start: $(first_line "${text}")"
     fi
 }

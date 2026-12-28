@@ -2,7 +2,7 @@
 name: nextcloud
 description: Safely run a Nextcloud 35 file sync and share server on Clouve through occ over the clouve-ops SSH channel. It covers staff accounts and groups, Team folders, sharing and links, quotas, Nextcloud apps, email setup, backups and restores, setup warnings, background jobs, stuck upgrades and maintenance mode, and slow or broken pages. Use when the user runs the Clouve Nextcloud app or mentions "Nextcloud", `occ`, `config.php` in `/var/www/html/config`, Team folders or groupfolders, WebDAV, CalDAV or CardDAV sync, share links, or `oc_*` tables. Do not use for ownCloud, or for generic PHP, Apache or MySQL questions that aren't tied to a Nextcloud instance.
 type: devops
-version: 0.1.5
+version: 0.1.6
 authoredAgainst: nextcloud v35.0.2
 ---
 
@@ -104,7 +104,7 @@ Team folders, Calendar and Contacts are apps from the Nextcloud app store. The f
 ### The channels
 
 1. **occ over SSH into the Nextcloud container.** This is the main channel. Run every occ command through occ.sh.
-2. **HTTP to `http://${NEXTCLOUD_HOST}/`**, with the host of `NEXTCLOUD_URL` as the `Host` header. Use it only for what occ can't do: the main admin's own shares (share-as-admin.sh) and the probes (verify-health.sh). While the start is stopped for Clouve support or a first install runs, a stand-in answers there instead, with the header `X-Clouve-Standin: nextcloud` ([When a stand-in answers](reference/troubleshooting.md#when-a-stand-in-answers)). Credentials go in curl's config on stdin (`curl -K -`), never as `-u user:password`. A scripted sign-in (a POST to `/login`) also needs an `Origin` header with a trusted address, such as the public one. Without it, Nextcloud sends the request back to the login page.
+2. **HTTP to `http://${NEXTCLOUD_HOST}/`**, with the host of `NEXTCLOUD_URL` as the `Host` header. Use it only for what occ can't do: the main admin's own shares (share-as-admin.sh) and the probes (verify-health.sh). While the start is stopped for Clouve support, or a first install or an upgrade runs, a stand-in answers there instead, with the header `X-Clouve-Standin: nextcloud` ([When a stand-in answers](reference/troubleshooting.md#when-a-stand-in-answers)). Credentials go in curl's config on stdin (`curl -K -`), never as `-u user:password`. A scripted sign-in (a POST to `/login`) also needs an `Origin` header with a trusted address, such as the public one. Without it, Nextcloud sends the request back to the login page.
 3. **TCP MySQL to `${NEXTCLOUD_DB_HOST}`**, for read-only diagnostics. The password goes in the environment of that one command, as in `MYSQL_PWD="${NEXTCLOUD_DB_PASSWORD:-$(clv-secret NEXTCLOUD_DB_PASSWORD)}" mysql --no-defaults -h ${NEXTCLOUD_DB_HOST} -u ${NEXTCLOUD_DB_USER} ${NEXTCLOUD_DB_NAME}`, and never on the command line as `-p<password>`. `--no-defaults` has to be the first option. It keeps the client's option files out, because a `password=` in `~/.my.cnf` would beat `MYSQL_PWD`, and a `host=` there could send the query to another server. [reference/data-model.md](reference/data-model.md) has the queries.
 
 SSH also reaches the database container, as `clouve-ops@${NEXTCLOUD_DB_HOST}`, for the server's own settings and its disk.
